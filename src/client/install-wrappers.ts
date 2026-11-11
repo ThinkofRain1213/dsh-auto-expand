@@ -15,8 +15,6 @@ import { NOOP, wrapEntry, type StoredEntryLike } from './wrap.ts'
 /** `ctx.slots` 的最小形状：只取用到的部分。 */
 export interface SlotsService {
   entries(key: string): readonly StoredEntryLike[]
-  inject(key: string, callback: () => () => void): () => void
-  register(options: Record<string, unknown>, component: unknown): () => void
 }
 
 /** 本模块需要的客户端 context。 */
@@ -44,6 +42,13 @@ export const ASSISTANT_TARGET = { slot: 'conversation.chat.node', key: 'assistan
 /** 包裹目标：tool-call（keyed slot）。 */
 export const TOOL_TARGET = { slot: 'conversation.chat.node', key: 'tool-call' } as const
 
+/** 一条已安装记录：当前 entry 对象、写后组件与还原闭包。 */
+interface InstalledRecord {
+  readonly entry: StoredEntryLike
+  readonly component: unknown
+  readonly restore: () => void
+}
+
 /**
  * 在 slot 变化后重新尝试包裹，直到三个目标都成功。
  *
@@ -60,15 +65,17 @@ export function installWrappers(
   components: WrapperComponents,
   tag = '[dsh-auto-expand]',
 ): () => void {
-  const restores: Array<() => void> = []
   /**
-   * 已安装记录：entry 对象身份 + 当时写入的组件身份。
+   * 已安装记录：target id → 当前 entry、写后组件与还原闭包。
    *
    * 不能用一个只增不减的 `done` 集合：槽位条目可能被重建（新对象、组件回到
-   * 官方实现），那时必须重新包裹；否则 `slots/changed` 来了也会被当成
-   * 「已完成」跳过，自动展开静默失效。
+   * 官方实现），那时必须释放旧闭包并重新包裹；否则 `slots/changed` 来了也会
+   * 被当成「已完成」跳过，自动展开静默失效。
+   *
+   * 按 target 管理当前 restore：替换/重建时释放旧闭包，避免旧 entry 的
+   * 所有者记录无限累积。
    */
-  const installed = new Map<string, { entry: StoredEntryLike; component: unknown }>()
+  const installed = new Map<string, InstalledRecord>()
 
   /**
    * Step 0 诊断：`tool-call` 包裹的生效报告只打印一次。
@@ -76,8 +83,24 @@ export function installWrappers(
    * 为什么需要它：`wrapEntry` 在 entry 不存在、组件不可包裹、或 entry 被
    * 上游冻结时，都会**静默**降级为 NOOP（刻意设计——绝不让 DSH 崩溃）。
    * 但这意味着「插件不生效」与「官方行为」在真机上一模一样。
+   *
+   * 注意：它**只控制日志**。每次 `sync` 都必须重新 attempt tool，否则 tool
+   * 条目单独重建后永远不会再被包裹（日志标志把重试一起短路了）。
    */
   let toolReportDone = false
+
+  /**
+   * 释放一条安装记录（best-effort）。
+   * @param record - 要释放的记录。
+   */
+  const release = (record: InstalledRecord): void => {
+    try {
+      record.restore()
+    } catch (error) {
+      // 单个目标的还原失败不能阻断其余目标的清理。
+      console.error(`${tag} 释放包裹失败（继续清理其余目标）`, error)
+    }
+  }
 
   /**
    * 尝试包裹一个目标。
@@ -102,18 +125,24 @@ export function installWrappers(
       return true
     }
 
+    // 条目被重建或组件被改写：旧闭包已经不对应任何活跃包裹，先释放再重装。
+    if (record !== undefined) {
+      release(record)
+      installed.delete(id)
+    }
+
     const restore = wrapEntry(entries, target, make as never, tag)
     if (restore === NOOP) return false
-    installed.set(id, { entry, component: entry.component })
-    restores.push(restore)
+    installed.set(id, { entry, component: entry.component, restore })
     return true
   }
 
   const sync = (): void => {
     attempt('flow', FLOW_TARGET, () => components.flow)
     attempt('assistant', ASSISTANT_TARGET, () => components.assistant)
-    // Step 0 诊断：只报告一次，避免 `slots/changed` 重试时刷屏。
-    if (!toolReportDone && attempt('tool', TOOL_TARGET, components.tool)) {
+    // 每次 sync 都 attempt tool；日志标志只控制日志，不能反过来压掉重试。
+    const toolWrapped = attempt('tool', TOOL_TARGET, components.tool)
+    if (toolWrapped && !toolReportDone) {
       toolReportDone = true
       console.info(`${tag} tool-call 包裹已生效（Step 0 诊断：未出现此行即表示包裹被静默降级）`)
     }
@@ -127,7 +156,8 @@ export function installWrappers(
 
   return () => {
     off()
-    for (const restore of restores.splice(0)) restore()
+    // 最终清理逐条 best-effort：单个目标还原失败不能阻断其余目标。
+    for (const record of installed.values()) release(record)
     installed.clear()
   }
 }

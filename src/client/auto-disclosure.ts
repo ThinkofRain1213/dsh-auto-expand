@@ -31,23 +31,32 @@ export interface AutoDisclosure {
 /**
  * 跟随自动状态的 disclosure，允许用户覆盖一次。
  *
- * `autoOpen` 一旦变化，手动覆盖立即丢弃，渲染回到新的 `autoOpen`。
- * 这条规则实现"折叠只触发一次"：group 从"未关闭"变"已关闭"时自动折叠，
- * 此后 `autoOpen` 恒为 false，用户手动展开即永久保持。
+ * 覆盖有**两个**丢弃条件，都按当前 `autoOpen` 重新派生：
+ *
+ * 1. `autoOpen` 变化——实现"折叠只触发一次"：group 从"未关闭"变"已关闭"
+ *    时自动折叠，此后 `autoOpen` 恒为 false，用户手动展开即永久保持；
+ * 2. `resetVersion` 变化——外层 Turn 的官方 `disclosureReset`。整轮被隐藏
+ *    再显示时，官方会重置内层展开状态；本插件必须跟随，否则手动展开的
+ *    思考/工具行会与官方行为分叉。**两种来源的覆盖都清除**：手动展开与
+ *    手动收起没有区别，这是用户选择的官方语义。
  *
  * @param autoOpen - 当前"应当处于"的自动状态。
+ * @param resetVersion - 外层 Turn 的 disclosure 重置版本；省略时视为恒 `0`。
  * @returns 当前展开状态、是否仍跟随自动，以及用户操作。
  */
-export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
+export function useAutoDisclosure(autoOpen: boolean, resetVersion = 0): AutoDisclosure {
   // 已观察到的 autoOpen。与当前值不同说明发生了自动转换。
   const [seen, setSeen] = useState(autoOpen)
+  // 已观察到的 resetVersion。与当前值不同说明外层 Turn 要求重置。
+  const [seenReset, setSeenReset] = useState(resetVersion)
   // 用户覆盖。undefined 表示跟随自动。
   const [override, setOverride] = useState<boolean | undefined>(undefined)
 
   // 派生态：渲染期检测变化并同步。React 的 setState-during-render 会立即
-  // 重跑本组件，不产生额外的可见帧。
-  if (autoOpen !== seen) {
+  // 重跑本组件，不产生额外的可见帧。两个条件共用同一次清空——顺序无关。
+  if (autoOpen !== seen || resetVersion !== seenReset) {
     setSeen(autoOpen)
+    setSeenReset(resetVersion)
     setOverride(undefined)
   }
 

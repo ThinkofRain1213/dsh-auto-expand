@@ -84,6 +84,8 @@
 export interface AutoDisclosure {
   /** 当前是否展开。 */
   readonly open: boolean
+  /** 是否仍跟随自动状态（未被用户覆盖）。 */
+  readonly following: boolean
   /** 用户显式设置。 */
   setOpen(open: boolean): void
   /** 用户切换。 */
@@ -92,8 +94,10 @@ export interface AutoDisclosure {
 
 /**
  * @param autoOpen 当前"应当处于"的自动状态。变化时清空手动覆盖。
+ * @param resetVersion 外层 Turn 的 disclosure 重置版本。变化时同样清空
+ *   所有手动覆盖（不区分手动展开/手动收起）。
  */
-export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure
+export function useAutoDisclosure(autoOpen: boolean, resetVersion?: number): AutoDisclosure
 ```
 
 ### 3.2 语义
@@ -101,25 +105,31 @@ export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure
 | 概念 | 定义 |
 |---|---|
 | `autoOpen` | 外部计算的期望状态。唯一由业务逻辑决定。 |
-| `override` | 用户手动选择。仅在 `autoOpen` 不变期间有效。 |
+| `override` | 用户手动选择。仅在 `autoOpen` 与 `resetVersion` 都不变期间有效。 |
 | `open` | 实际渲染状态 = `override ?? autoOpen` |
 
-**关键规则**：`autoOpen` 一旦变化，`override` 立即丢弃。
+**关键规则**：`autoOpen` 或 `resetVersion` 一旦变化，`override` 立即丢弃，
+`open` 按**当前** `autoOpen` 重新派生。
 
-这条规则实现"折叠只触发一次"（S-5）：group 从"未关闭"变"已关闭"时 `autoOpen` 由 `true` 变 `false`，override 被清空，渲染折叠。此后 `autoOpen` 恒为 `false`，用户手动展开即设置 `override=true`，且因 `autoOpen` 不再变化，override 永久保持。
+`autoOpen` 这条规则实现"折叠只触发一次"（S-5）：group 从"未关闭"变"已关闭"时 `autoOpen` 由 `true` 变 `false`，override 被清空，渲染折叠。此后 `autoOpen` 恒为 `false`，用户手动展开即设置 `override=true`，且因 `autoOpen` 不再变化，override 永久保持。
+
+`resetVersion` 这条是**官方的历史 reset 行为**（见 5.5）：整轮被隐藏再显示时，官方 `disclosureReset` 递增，内层行必须像官方 `useDisclosure` 一样回到当前自动状态。两种来源的覆盖都清除——手动展开与手动收起没有区别。
 
 ### 3.3 实现
 
 ```ts
-export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
+export function useAutoDisclosure(autoOpen: boolean, resetVersion = 0): AutoDisclosure {
   // 已观察到的 autoOpen。与当前值不同说明发生了自动转换。
   const [seen, setSeen] = useState(autoOpen)
+  // 已观察到的 resetVersion。与当前值不同说明外层 Turn 要求重置。
+  const [seenReset, setSeenReset] = useState(resetVersion)
   // 用户覆盖。undefined 表示跟随自动。
   const [override, setOverride] = useState<boolean | undefined>(undefined)
 
   // 派生态：渲染期检测变化并同步，React 会在同一次渲染中重跑（收敛）。
-  if (autoOpen !== seen) {
+  if (autoOpen !== seen || resetVersion !== seenReset) {
     setSeen(autoOpen)
+    setSeenReset(resetVersion)
     setOverride(undefined)
   }
 
@@ -127,7 +137,7 @@ export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
   const setOpen = useCallback((next: boolean) => { setOverride(next) }, [])
   const toggle = useCallback(() => { setOverride(prev => !(prev ?? autoOpen)) }, [autoOpen])
 
-  return { open, setOpen, toggle }
+  return { open, following: override === undefined, setOpen, toggle }
 }
 ```
 
@@ -141,9 +151,9 @@ export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
 
 ### 3.4 性能保证
 
-- `autoOpen` 不变时：**零 setState**，无额外渲染。
-- `autoOpen` 变化时：一次 setState + 一次重渲染。
-- 流式输出期间 `autoOpen` 恒定（思考结束前 `running` 恒为 true），因此**流式不影响性能**。
+- `autoOpen` 与 `resetVersion` 都不变时：**零 setState**，无额外渲染。
+- 任一变化时：一次 setState + 一次重渲染。
+- 流式输出期间 `autoOpen` 恒定（思考结束前 `running` 恒为 true），`resetVersion` 也只在整轮隐藏时递增，因此**流式不影响性能**。
 
 ---
 
@@ -185,9 +195,9 @@ AutoFlow (props: ChatFlowSlotProps)
 | 93-103 | `turnProcess` useMemo | **原样** |
 | 104-110 | `controllerInactive` / `compactAnswer` / `processHidden` | **原样** |
 | 111-114 | `revealProcess` / `useGroupAction` | **原样** |
-| 115-124 | `disclosureReset` + 重置 effect | **原样**（但它只服务官方 tool 行，见 5.5） |
+| 115-124 | `disclosureReset` + 重置 effect | **原样**（同时经 `DisclosureResetContext` 供本插件内层行订阅，见 5.5） |
 | 125-139 | `owner` useMemo | **原样** |
-| 140-174 | 渲染 | 原样 |
+| 140-174 | 渲染 | 原样 + 用 `DisclosureResetContext.Provider` 包住 `renderSlot` |
 
 **结论**：`AutoNodeSeat` 相对官方**几乎无改动**，只把渲染的 group 组件换掉。这是刻意的——第一层逻辑完全交给官方。
 
@@ -436,41 +446,39 @@ const { open, toggle } = useAutoDisclosure(running && groupOpen)
 
 两者任一先发生，`autoOpen` 都变 false，`useAutoDisclosure` 清空 override 并折叠。**无需额外逻辑。**
 
-### 5.5 `disclosureReset` 的实际归属（一处需要更正的旧说法）
+### 5.5 `disclosureReset` 的归属（已修正）
 
-官方 `ChatNodeSeat` 有这套机制（`ChatNodeSeat.tsx:115-124`）：group 隐藏时递增
-`disclosureReset`，`useDisclosure` 检测版本变化即重置。链路是
+官方 `ChatNodeSeat` 有这套机制（`ChatNodeSeat.tsx:115-124`）：整轮被隐藏且正在
+收起时递增 `disclosureReset`，`useDisclosure` 检测版本变化即重置。链路是
 
 ```
 ChatNodeSeat → AssistantNodeView(props.useDisclosure) → AssistantMarkdown
   → ReasoningRow → useDisclosure() 读 reset 版本
 ```
 
-**本插件在这条链路上把 `useDisclosure` 断开了**：`AutoAssistantNodeView` 不再接收
-也不再透传它，`AutoReasoningRow` 用的是 `useAutoDisclosure`。因此：
+本插件替换了内层行的 disclosure（`AutoReasoningRow` 与 `useAutoToolDisclosure`
+都用 `useAutoDisclosure`），因此**必须自己把版本接上**，否则会出现真实分叉：
 
 | 组件 | 是否消费 `disclosureReset` |
 |---|---|
-| `AutoNodeSeat` | 计算并保留（供官方 tool 行使用） |
+| `AutoNodeSeat` | 计算并保留（经 `DisclosureResetContext` 提供） |
 | 官方 tool-call 行（`ui-tool`） | ✅ 消费 —— 那些行不在本插件的接管范围内 |
-| `AutoAssistantNodeView` → `AutoReasoningRow` | ❌ **不消费** |
+| `AutoAssistantNodeView` → `AutoReasoningRow` | ✅ 消费（`useDisclosureResetVersion()`） |
+| `useAutoToolDisclosure` | ✅ 消费（`useDisclosureResetVersion()`） |
 
-**实际后果**：手动展开的**已结算**思考行，在整轮被 `processHidden` 隐藏再显示后，
-不会像官方那样回到折叠，而是保持展开。
+**接入方式**：`AutoNodeSeat` 用 `DisclosureResetContext.Provider` 把已有的
+`disclosureReset`（`SnapshotStore<number>`）包在 `renderSlot` 外；两条内层链路
+通过 `useDisclosureResetVersion()` 订阅，并作为第二个参数传给
+`useAutoDisclosure(autoOpen, resetVersion)`。版本变化清空**所有**人工覆盖
+（手动展开与手动收起，不区分来源），随后按**当前** `autoOpen` 重新派生。
 
-**这是有意的差异，不是遗漏**。理由：
+**为什么这不是可选启发式**：官方 reset 的语义就是"临时展开的上下文消失后
+复位"。保留本插件原有的"手动覆盖持续到自动状态改变"会在整轮折叠再展开时
+与官方行为分叉；用户已选择官方语义。
 
-- 官方的 `disclosureReset` 是给"临时展开"兜底的——它没有自动展开概念，手动展开
-  的状态在上下文消失后应该复位；
-- 本插件 `useAutoDisclosure` 的语义是"用户覆盖持续到自动状态改变"，用户显式展开
-  的内容不应因为整轮折叠而丢失；
-- 组件的挂载身份本身提供了一层边界：切换会话再回来，组件重挂载，覆盖自然失效。
-
-若将来要与官方完全一致，做法是把 `disclosureReset` 的值作为 `useAutoDisclosure`
-的额外丢弃条件（`autoOpen` 之外再加一个 `resetKey`）。
-
-> **旧版本本节曾称"两套机制互为冗余"，那是错的**——冗余需要两套都生效，而这条
-> 链路上的 reset 没有任何消费者。审计（2026-10-22）确认了这一点。
+> **旧版本本节曾称"这是有意的差异，不是遗漏"**，那是错的——当时的实现让
+> 内层行完全不消费 `disclosureReset`，与官方行为不一致。2026-11-11 的审查
+> 将其确认为 I-02 并修复。
 
 ---
 
@@ -755,7 +763,7 @@ entry.component = outer
 
 | 步骤 | 内容 | 验证 |
 |---|---|---|
-| 1 | `useAutoDisclosure` + 单元测试 | U-1~U-6 |
+| 1 | `useAutoDisclosure` + 单元测试 | U-1~U-6、R-1~R-7 |
 | 2 | `wrapComponent` 工具 | 包裹后渲染不变 |
 | 3 | `AutoFlow`（pass-through） | 页面正常 |
 | 4 | `AutoNodeSeat`（pass-through） | 页面正常 |
@@ -786,5 +794,6 @@ entry.component = outer
 | `assistant/AutoReasoningRow.tsx` | `chat/ReasoningRow.tsx` | disclosure 替换 |
 | `assistant/markdown-labels.ts` | `markdown-labels.ts` | 逐字克隆 |
 | `auto-disclosure.ts` | — | 全新 |
+| `disclosure-reset-context.ts` | — | 全新 |
 | `group-open-context.ts` | — | 全新 |
 | `wrap.ts` | — | 全新 |

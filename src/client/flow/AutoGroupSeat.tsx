@@ -3,7 +3,7 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
  *
- * 修改点（五处，其余逐字保留）：
+ * 修改点（六处，其余逐字保留）：
  *   1. 本地 `useDisclosure()` → `useAutoDisclosure(!closed)`：body 默认展开，
  *      group 关闭时自动折叠一次（这是本插件的核心行为）。
  *   2. 新增自动展开时的滚动定位：官方 `toggle` 里有 `initialize(...)`，
@@ -13,6 +13,8 @@
  *   5. body 增加内联 `style`（自定义高度）：由 `groupHeight()` 算出 `max-height`
  *      （留空时另加 `overflow-y: visible`）。`capped` 判据本身不动——它仍决定
  *      class 与渐隐效果，判据函数只是消费它的结果。
+ *   6. 组关闭首帧保留实际高度：复用官方 `shownCap` 生命周期，
+ *      `resolveClosingHeight()` 决定这一帧是记录当前设置还是沿用旧样式。
  *
  * 保留不动（关键）：
  *   - `capped` 计算 → 400px 高度上限（官方逐字保留，见 spec/MOTION-PLAN.md 6.4）
@@ -35,9 +37,10 @@ import { turnProcessOpen } from '../contract/chat-contract.ts'
 import { useAutoDisclosure } from '../auto-disclosure.ts'
 import { latestStartedAnchorOf, latestStepOf } from '../collapse-timing.ts'
 import { useAutoExpandSettings } from '../settings.ts'
-import { groupHeight } from '../group-height.ts'
+import { groupHeight, type GroupHeightStyle } from '../group-height.ts'
 import { GroupOpenContext, type GroupOpenState } from '../group-open-context.ts'
 import { AutoNodeSeat } from './AutoNodeSeat.tsx'
+import { resolveClosingHeight } from './closing-height.ts'
 import { chatRenderKey, hiddenOrCollapsing, processTitle } from './flow-utils.ts'
 import { useProcessScroll } from './use-process-scroll.ts'
 import { shouldAlignBody, type ScrollAlignState } from './scroll-align.ts'
@@ -95,6 +98,21 @@ const PROCESS_ICONS: Record<ProcessTitleActivity, ReactNode> = {
 /** 两个运行中标题是否等价。 */
 function sameLiveProcessTitle(left: LiveProcessTitle, right: LiveProcessTitle): boolean {
   return left.activity === right.activity && left.detail === right.detail && left.preparing === right.preparing
+}
+
+/**
+ * 两份高度样式是否逐字段相同。
+ *
+ * 渲染期派生 state 必须按**值**比较：`groupHeight()` 每次调用都返回新对象，
+ * 直接比较引用会让每次渲染都判定为变化并 setState，形成无限渲染。
+ * @param left - 上一次记录的高度样式。
+ * @param right - 本帧解析出的高度样式。
+ * @returns 两者语义相同时为真。
+ */
+function sameGroupHeightStyle(left: GroupHeightStyle | null, right: GroupHeightStyle | null): boolean {
+  if (left === right) return true
+  if (left === null || right === null) return false
+  return left.maxHeight === right.maxHeight && left.overflowY === right.overflowY
 }
 
 /**
@@ -308,7 +326,6 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   const shownCap = !grouped ? false : open ? true : undefined
   const [closingCap, setClosingCap] = useState(shownCap ?? true)
   if (shownCap !== undefined && shownCap !== closingCap) setClosingCap(shownCap)
-  if (members === undefined) return null
   // 高度上限只作用于读者打开的 group；正在关闭的 body 保留平铺高度，
   // 使过渡从屏幕上的样子开始，而不是先跳到上限。（官方逐字保留）
   const capped = grouped && (!deferCompletedTurns || (shownCap ?? closingCap))
@@ -327,6 +344,27 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     history: settings.groupHeightHistory,
     percent: settings.groupHeightPercent,
   })
+  // 改动 6：组关闭首帧保留实际高度。
+  //
+  // `groupHeight()` 每帧按当前设置重算。组一关闭 `isCurrent` 变假，
+  // 50% / unlimited 会在收起动画的第一帧跳回官方上限 —— 屏幕上的实际
+  // 高度没有被保留。这里用与 `closingCap` **完全相同**的 `shownCap`
+  // 生命周期派生状态：
+  //
+  // - `shownCap` 有定义（展开 / 平铺）：记录本帧按当前设置算出的样式；
+  // - `shownCap` 为 `undefined`（正在关闭）：沿用上一次记录的样式。
+  //
+  // 不监听 `transitionend`、不用定时器，reduced-motion 与无动画路径因此
+  // 完全一致；state 初始为 `null`，卸载/重建不会恢复旧实例的值。
+  //
+  // 与 `closingCap` 一样必须在 `return null` 之前：`setClosingHeight` 是
+  // 渲染期 setState，放在条件返回之后会违反 hooks 规则。
+  const [closingHeight, setClosingHeight] = useState<GroupHeightStyle | null>(
+    shownCap === undefined ? null : height,
+  )
+  const heightStyle = resolveClosingHeight(closingHeight, shownCap, height)
+  if (shownCap !== undefined && !sameGroupHeightStyle(closingHeight, heightStyle)) setClosingHeight(heightStyle)
+  if (members === undefined) return null
   const classes = [css.body, !capped ? css.expandedBody : '',
     capped && edges.canScrollUp ? css.fadeTop : '', capped && edges.canScrollDown ? css.fadeBottom : '']
   return (
@@ -339,7 +377,7 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
           usePresentation={props.usePresentation} t={props.t} open={open} bodyId={bodyId} toggle={toggle} />
       </div>
       <div ref={bodyRef} id={bodyId} className={classes.join(' ')} data-step-process-body
-        style={height ?? undefined}
+        style={heightStyle ?? undefined}
         data-scroll-up={edges.canScrollUp || undefined} data-scroll-down={edges.canScrollDown || undefined}
         {...events}>
         <div ref={contentRef} className={css.content} data-step-process-content data-chat-flow="">

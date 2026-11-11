@@ -215,3 +215,49 @@ test('负数比"不是数字"优先报错（文案要分开）', () => {
   assert.equal(neg.value, null)
   assert.equal(notNum.value, null)
 })
+
+// ── 组关闭首帧：AutoGroupSeat 接线 ─────────────────────────────────────
+//
+// 纯状态序列在 `tests/closing-height.spec.mjs`。这里只守「接线」——
+// 一旦有人把 height 改回每帧重算、加过渡事件/定时器，或改动官方的
+// `shownCap`/`closingCap` 公式，下面的断言就必须失败。
+
+test('AutoGroupSeat 用渲染期派生 state 保存关闭高度', () => {
+  const source = read('src/client/flow/AutoGroupSeat.tsx')
+  assert.match(source, /import \{ resolveClosingHeight \} from '\.\/closing-height\.ts'/,
+    '必须消费纯函数 resolveClosingHeight')
+  assert.match(source, /const \[closingHeight, setClosingHeight\] = useState<GroupHeightStyle \| null>\(/)
+  assert.match(source, /const heightStyle = resolveClosingHeight\(closingHeight, shownCap, height\)/,
+    'previous 必须是 closingHeight，current 必须按当前设置算出的 height')
+  assert.match(source,
+    /if \(shownCap !== undefined && !sameGroupHeightStyle\(closingHeight, heightStyle\)\) setClosingHeight\(heightStyle\)/,
+    '只在 shownCap 有定义时记录；undefined（关闭）原样沿用')
+  // 状态记录是渲染期派生，不得挪进 effect（否则关闭首帧已经跳变）。
+  assert.doesNotMatch(source, /use(?:Layout)?Effect\([^)]*closingHeight/,
+    'closingHeight 必须是渲染期派生 state，不能依赖 effect 时序')
+  // body 必须消费解析后的样式。
+  assert.match(source, /style=\{heightStyle \?\? undefined\}/)
+})
+
+test('关闭高度不引入过渡事件或定时器（reduced-motion 同路径）', () => {
+  // 注释里会提到这些名字（解释「为什么不用」），断言前先剥掉注释，
+  // 只检查可执行代码。
+  const helperCode = read('src/client/flow/closing-height.ts')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '')
+  assert.doesNotMatch(helperCode, /transitionend|animationend|setTimeout|setInterval|requestAnimationFrame/i,
+    '关闭高度不得依赖动画结束信号或定时器')
+
+  const source = read('src/client/flow/AutoGroupSeat.tsx')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '')
+  assert.doesNotMatch(source, /transitionend|animationend/i,
+    'AutoGroupSeat 不得监听过渡结束事件')
+})
+
+test('官方 shownCap / capped 公式逐字保留', () => {
+  const source = read('src/client/flow/AutoGroupSeat.tsx')
+  assert.match(source, /const shownCap = !grouped \? false : open \? true : undefined/)
+  assert.match(source, /const \[closingCap, setClosingCap\] = useState\(shownCap \?\? true\)/)
+  assert.match(source, /const capped = grouped && \(!deferCompletedTurns \|\| \(shownCap \?\? closingCap\)\)/)
+})

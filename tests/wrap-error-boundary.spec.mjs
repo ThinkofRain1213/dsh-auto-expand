@@ -126,6 +126,28 @@ test('成功路径完全渲染插件 outer，不渲染官方 Inner', () => {
   assert.equal(renderer.root.findAllByProps({ 'data-testid': 'official' }).length, 0)
 })
 
+test('两个边界各自独立：一个回退不影响另一个，成功的外层收到 value=7', () => {
+  const failingBoundary = withInnerFallback(OfficialInner, PluginOuter)
+  const workingBoundary = withInnerFallback(OfficialInner, WorkingOuter)
+  const restoreConsole = silenceErrors()
+  try {
+    const failing = TestRenderer.create(React.createElement(failingBoundary, { value: 7 }))
+    const working = TestRenderer.create(React.createElement(workingBoundary, { value: 7 }))
+
+    // 失败的那个已回退到官方 Inner。
+    assert.equal(failing.root.findAllByProps({ 'data-testid': 'official' }).length, 1)
+    assert.equal(failing.root.findAllByProps({ 'data-testid': 'plugin' }).length, 0)
+
+    // 另一个边界的状态不受影响：仍渲染插件 outer，并把 value=7 原样传给它。
+    assert.equal(working.root.findAllByProps({ 'data-testid': 'official' }).length, 0,
+      '一个边界的回退不得影响另一个边界')
+    const plugin = working.root.findByType(WorkingOuter)
+    assert.equal(plugin.props.value, 7, '成功的外层必须收到原始 props（value=7）')
+  } finally {
+    restoreConsole()
+  }
+})
+
 test('回退是 latch 的：失败后 props 变化不再重试插件 outer', () => {
   let attempts = 0
   // 只在 value=1 时抛错；若回退后仍重试 outer，value=2 会渲染出插件节点。

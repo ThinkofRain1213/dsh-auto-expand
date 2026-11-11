@@ -2,7 +2,9 @@
  * 包裹安装逻辑。
  *
  * 刻意与 React 组件实现分离：这里只处理「往 slot entry 上写 component」的
- * 生命周期，不 import 任何 UI 代码，因此可以被 `node --test` 直接加载做单测。
+ * 生命周期，自身不 import React。它经 `wrap.ts` 间接依赖回退边界
+ * （`wrap-error-boundary.tsx`，需要 React 的 `Component`）；React 是
+ * devDependency，因此 `node --test` 仍可直接加载本模块做单测。
  *
  * 背景：插件通过**原地替换 `entry.component`** 接管渲染。这种做法的最大
  * 风险不是渲染本身，而是**所有权**——谁装的、谁该还原、另一个实例（或另一个

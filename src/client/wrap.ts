@@ -217,7 +217,17 @@ export function wrapEntry(
   // props 渲染官方 Inner；官方 Inner 再失败则继续抛给父/官方 Slot 边界，不在
   // 这里重试。所有权记录看到的是这个边界（而不是裸 outer），接管与还原语义
   // 因此保持不变。
-  const boundary = withInnerFallback(inner as never, outer as never)
+  //
+  // 边界**构造**也必须留在守卫内：它内部的 `class … extends Component` 在
+  // React 降级/不可用时会抛 TypeError，泄漏出去就会打穿整个插件激活（而不是
+  // 只让这一个包裹点不生效）。
+  let boundary: unknown
+  try {
+    boundary = withInnerFallback(inner as never, outer as never)
+  } catch (error) {
+    console.error(`${tag} 构造 ${target.slot} 回退边界失败，插件在该位置不生效`, error)
+    return NOOP
+  }
 
   // 初始写入与恢复写入走同一条路径：捕获异常 + 读回。写入未生效就不登记
   // 所有权（否则会卡在「已安装」状态，永不重试）。

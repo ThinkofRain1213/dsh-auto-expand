@@ -14,6 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import React from 'react'
 
 import { installWrappers } from '../src/client/install-wrappers.ts'
 
@@ -32,7 +33,7 @@ const OFFICIAL = {
   assistant: component('OfficialAssistant'),
   tool: component('OfficialTool'),
 }
-/** tool 的工厂返回稳定组件，便于按 entry 精确断言。 */
+/** 插件组件；`tool` 的工厂返回稳定组件，便于构造固定输入。 */
 const AUTO_TOOL = component('AutoTool')
 const COMPONENTS = {
   flow: component('AutoFlow'),
@@ -40,9 +41,10 @@ const COMPONENTS = {
   tool: () => AUTO_TOOL,
 }
 
-// 注意：插件写入的组件是「官方 Inner 的一次性回退边界」，**每次 apply 都新建**，
-// 身份不稳定。因此活跃期间只断言它不再是官方实现（等价于「包裹仍在」，即 D099
-// 的回归语义），不再按组件身份的固定集合做精确匹配。
+// 注意：插件写入 `entry.component` 的是「官方 Inner 的一次性回退边界」，
+// **每次 apply 都新建**，组件身份不稳定。因此活跃期间不按固定身份集合断言，
+// 而是断言 component 确实是这个边界（class 组件 + 错误边界静态方法），
+// 这仍等价于「包裹仍在」，即 D099 的回归语义。
 
 /** 确定性伪随机（32 位 LCG），输出域 `[0, 1)`，避免测试抖动。 */
 function createRandom(seed) {
@@ -133,8 +135,12 @@ function stress(random, rounds, steps) {
         for (const [id, item, official] of entriesOf(records)) {
           assert.notEqual(item.component, official,
             `round=${round} step=${step} ${id} 活跃期间丢了包裹，操作序列: ${history.join(' → ')}`)
-          assert.equal(typeof item.component, 'function',
-            `round=${round} step=${step} ${id} 的 component 不是组件，操作序列: ${history.join(' → ')}`)
+          // 只断言 `typeof === 'function'` 是空洞的（任意函数都通过）：这里要求
+          // component 确实是回退边界——class 组件，且带错误边界静态方法。
+          assert.ok(item.component.prototype instanceof React.Component,
+            `round=${round} step=${step} ${id} 的 component 不是回退边界（不是 class 组件），操作序列: ${history.join(' → ')}`)
+          assert.equal(typeof item.component.getDerivedStateFromError, 'function',
+            `round=${round} step=${step} ${id} 的 component 不是错误边界（缺少 getDerivedStateFromError），操作序列: ${history.join(' → ')}`)
         }
       }
     }

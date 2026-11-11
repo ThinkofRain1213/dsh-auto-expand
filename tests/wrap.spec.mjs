@@ -1,7 +1,10 @@
 /**
  * 包裹逻辑单元测试。
  *
- * 直接测试 `wrap.ts` 的纯逻辑（不依赖 React），覆盖 P1 的关键分支：
+ * 直接测试 `wrap.ts` 的所有权逻辑（不做任何渲染断言）。注意 `wrap.ts` 会经
+ * 回退边界（`wrap-error-boundary.tsx`）间接 import React（devDependency），
+ * 因此「不依赖 React」只描述本文件自身的断言方式，不代表模块图里没有 React。
+ * 覆盖 P1 的关键分支：
  *  - 正常包裹：component 被替换，且返回的 disposer 能还原
  *  - 幂等：同一 inner 不会被包裹两次；接管登记独立 owner
  *  - 任意顺序 dispose：只有最后一个 owner 离开才恢复官方组件

@@ -479,34 +479,43 @@ ChatNodeSeat → AssistantNodeView(props.useDisclosure) → AssistantMarkdown
 ### 6.1 包裹工具
 
 ```ts
-/** 一次成功包裹的记录，用于还原。 */
-interface WrapRecord {
-  readonly entry: StoredEntry
-  readonly inner: unknown
-  readonly outer: unknown
+/** 一条 entry 上的活跃 owner 记录（栈，末尾为当前 owner）。 */
+interface OwnerRecord {
+  /** 登记时 entry 上生效的包裹组件，即下面的回退边界。 */
+  readonly wrapper: unknown
+  /** 它最终要还原成的官方组件。 */
+  readonly original: unknown
 }
 
 /**
  * 在目标 slot 的指定 key 上原地替换 component。
- * @param ctx 客户端 context
- * @param slotKey slot 名
- * @param entryKey keyed slot 的 key；single slot 传 undefined
+ * @param entries 当前 slot 的全部注册项（`ctx.slots.entries(slot)`）
+ * @param target slot 名 + keyed slot 的 key（single slot 省略 key）
  * @param make 包装器工厂
+ * @param tag 日志前缀
  */
-function wrapComponent(
-  ctx: ClientContext,
-  slotKey: string,
-  entryKey: string | undefined,
-  make: (inner: ComponentType<any>) => ComponentType<any>,
+function wrapEntry(
+  entries: readonly StoredEntryLike[],
+  target: WrapTarget,
+  make: (inner: never) => unknown,
+  tag: string,
 ): () => void
 ```
 
 实现要点：
 
-1. **查找**：`ctx.slots.entries(slotKey).find(e => entryKey === undefined || e.options.key === entryKey)`
-2. **幂等**：`WeakSet` 记录已包裹的 `inner`，避免重复包裹
-3. **时机**：立即尝试一次 + 订阅 `ctx.on('slots/changed')` 重试
-4. **还原**：返回 disposer，在 `entry.component === outer` 时恢复 `inner`
+1. **查找**：`entries.find(e => target.key === undefined || e.options.key === target.key)`
+2. **幂等 / 接管**：`WeakMap<包裹组件, 原始组件>` 记录「已包裹」；命中的调用
+   不再二次包裹，只登记新的 owner 记录（接管所有权）。
+3. **注册（含回退边界）**：`make(inner)` 得到插件 `outer` 后，再套一层一次性
+   回退边界 `withInnerFallback(inner, outer)`；**写入 `entry.component` 的是这个
+   边界**，不是裸 `outer`。`make` 与边界构造都在 `try/catch` 内——任一抛错都降级
+   为 `NOOP`（该点位不生效），绝不让异常打穿整个插件激活。
+4. **写入**：赋值后**读回**确认（冻结 entry 在严格模式抛错、非严格模式静默丢弃）。
+5. **时机**：立即尝试一次 + 订阅 `ctx.on('slots/changed')` 重试。
+6. **还原**：owner 栈末尾的 owner 释放时，回退到前一个活跃 owner 的包裹组件；
+   没有活跃 owner 时才恢复官方 `inner`。`entry.component` 已被第三方改写时保留
+   第三方写入。
 
 ### 6.2 包裹顺序
 
@@ -524,8 +533,9 @@ apply(ctx)
 |---|---|
 | entry 不存在 | 静默返回 NOOP，不抛错 |
 | `entry.component` 非函数 | 跳过并 `console.warn` |
-| 已被他人包裹 | `WeakSet` 检测，避免二次包裹 |
+| 已被他人包裹 | `WeakMap` 记录已包裹组件，接管所有权而不是二次包裹 |
 | 上游冻结 entry | `try/catch` 包裹赋值，失败则 `console.error` 并降级为不生效 |
+| 回退边界构造抛错 | `try/catch` 内返回 `NOOP`，只让该点位不生效（不带崩插件激活） |
 | 插件渲染抛错 | 最外层 latch 错误边界用**原始 props** 回退官方 Inner；回退再失败向上抛给官方 Slot 边界，不重试 |
 
 **降级策略**：包裹失败时插件不生效，但**不影响 DSH 正常运行**。这比抛错让整个 slot 崩溃要好。

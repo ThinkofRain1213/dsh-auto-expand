@@ -10,6 +10,8 @@
  * 代价：这是未公开 API。所有失败都降级为"插件不生效"，绝不让 DSH 崩溃。
  */
 
+import { withInnerFallback } from './wrap-error-boundary.tsx'
+
 /**
  * 本工具读写的 entry 形状。只声明真正用到的字段，避免依赖 slot 包的运行时值
  * （它只能做类型导入，见 tsdown 的 purity 门）。
@@ -161,7 +163,8 @@ function releaseOwner(
  *  - dispose 顺序任意：只有最后一个 owner 离开才恢复官方组件。
  *
  * 安全：entry 不存在、组件不可包裹、赋值被拒或被静默丢弃时都不抛错，只返回
- * NOOP 或记录警告。
+ * NOOP 或记录警告。写入 `entry.component` 的是官方 Inner 的回退边界（见
+ * `wrap-error-boundary.tsx`），插件渲染失败时自动退回官方组件。
  *
  * @param entries - 当前 slot 的全部注册项（来自 `ctx.slots.entries(slot)`）。
  * @param target - 目标 slot 与 key。
@@ -210,12 +213,18 @@ export function wrapEntry(
     return NOOP
   }
 
+  // 最终注册的是「官方 Inner 的一次性回退边界」：插件 outer 渲染失败时用原始
+  // props 渲染官方 Inner；官方 Inner 再失败则继续抛给父/官方 Slot 边界，不在
+  // 这里重试。所有权记录看到的是这个边界（而不是裸 outer），接管与还原语义
+  // 因此保持不变。
+  const boundary = withInnerFallback(inner as never, outer as never)
+
   // 初始写入与恢复写入走同一条路径：捕获异常 + 读回。写入未生效就不登记
   // 所有权（否则会卡在「已安装」状态，永不重试）。
-  if (!assignComponent(entry, outer, target, tag, '包裹')) return NOOP
+  if (!assignComponent(entry, boundary, target, tag, '包裹')) return NOOP
 
-  wrappedComponents.set(outer as object, inner)
-  const record: OwnerRecord = { wrapper: outer, original: inner }
+  wrappedComponents.set(boundary as object, inner)
+  const record: OwnerRecord = { wrapper: boundary, original: inner }
   pushOwner(entry, record)
   return () => releaseOwner(entry, record, target, tag)
 }

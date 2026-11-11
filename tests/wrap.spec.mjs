@@ -33,7 +33,10 @@ test('正常包裹：替换 component 并支持还原', () => {
   const restore = wrapEntry([target], { slot: 'conversation.chat.node', key: 'assistant-step' },
     (value) => { received = value; return outer }, '[test]')
   assert.equal(received, inner, '包装器工厂应收到原组件')
-  assert.equal(target.component, outer, 'entry.component 应被替换')
+  // 最终写入的是「官方 Inner 的一次性回退边界」，不是裸 outer（见
+  // wrap-error-boundary.spec.mjs）；这里只断言官方组件确实被替换。
+  assert.notEqual(target.component, inner, 'entry.component 应被替换')
+  assert.notEqual(target.component, outer, 'entry.component 应是回退边界，而不是裸 outer')
   restore()
   assert.equal(target.component, inner, '还原后应恢复原组件')
 })

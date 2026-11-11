@@ -526,6 +526,7 @@ apply(ctx)
 | `entry.component` 非函数 | 跳过并 `console.warn` |
 | 已被他人包裹 | `WeakSet` 检测，避免二次包裹 |
 | 上游冻结 entry | `try/catch` 包裹赋值，失败则 `console.error` 并降级为不生效 |
+| 插件渲染抛错 | 最外层 latch 错误边界用**原始 props** 回退官方 Inner；回退再失败向上抛给官方 Slot 边界，不重试 |
 
 **降级策略**：包裹失败时插件不生效，但**不影响 DSH 正常运行**。这比抛错让整个 slot 崩溃要好。
 
@@ -664,9 +665,14 @@ import type {
 | 失败点 | 降级行为 |
 |---|---|
 | 包裹失败 | 插件不生效，DSH 正常运行 |
+| 插件包裹层渲染抛错 | 最外层 latch 边界用**原始 props** 回退官方 Inner；回退的 Inner 再次失败时错误继续抛给官方 Slot 边界，不重试、不循环 |
 | `useAutoDisclosure` 抛错 | 该组件边界捕获，渲染空（slot 机制自带） |
 | `renderSlot` 调用失败 | 不调用即降级为纯文本（不应发生） |
 | locale 缺失 | `t` 返回 key 本身 |
+
+**I-06（上游限制，未修）**：上游只有私有 `markDirty` 能递增 `SlotRecord.version`。
+本插件不新增上游 API，也不用更深的私有记录 hack 代替；已挂载 Outlet 的即时重读
+依赖上游的正式通知能力。此处只记录限制，不声称已提供即时通知。
 
 ### 10.2 不可降级
 

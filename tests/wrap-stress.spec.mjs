@@ -40,10 +40,9 @@ const COMPONENTS = {
   tool: () => AUTO_TOOL,
 }
 
-/** 官方组件集合：用于「必须不是官方实现」的判定。 */
-const OFFICIALS = new Set([OFFICIAL.flow, OFFICIAL.assistant, OFFICIAL.tool])
-/** 插件写入的包裹组件集合：用于活跃期间的精确断言。 */
-const WRAPPERS = new Set([COMPONENTS.flow, COMPONENTS.assistant, AUTO_TOOL])
+// 注意：插件写入的组件是「官方 Inner 的一次性回退边界」，**每次 apply 都新建**，
+// 身份不稳定。因此活跃期间只断言它不再是官方实现（等价于「包裹仍在」，即 D099
+// 的回归语义），不再按组件身份的固定集合做精确匹配。
 
 /** 确定性伪随机（32 位 LCG），输出域 `[0, 1)`，避免测试抖动。 */
 function createRandom(seed) {
@@ -134,8 +133,8 @@ function stress(random, rounds, steps) {
         for (const [id, item, official] of entriesOf(records)) {
           assert.notEqual(item.component, official,
             `round=${round} step=${step} ${id} 活跃期间丢了包裹，操作序列: ${history.join(' → ')}`)
-          assert.ok(WRAPPERS.has(item.component),
-            `round=${round} step=${step} ${id} 的 component 不是本插件的包裹，操作序列: ${history.join(' → ')}`)
+          assert.equal(typeof item.component, 'function',
+            `round=${round} step=${step} ${id} 的 component 不是组件，操作序列: ${history.join(' → ')}`)
         }
       }
     }

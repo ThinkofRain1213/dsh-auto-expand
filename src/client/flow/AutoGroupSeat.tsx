@@ -3,7 +3,7 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
  *
- * 修改点（六处，其余逐字保留）：
+ * 修改点（七处，其余逐字保留）：
  *   1. 本地 `useDisclosure()` → `useAutoDisclosure(!closed)`：body 默认展开，
  *      group 关闭时自动折叠一次（这是本插件的核心行为）。
  *   2. 新增自动展开时的滚动定位：官方 `toggle` 里有 `initialize(...)`，
@@ -15,6 +15,9 @@
  *      class 与渐隐效果，判据函数只是消费它的结果。
  *   6. 组关闭首帧保留实际高度：复用官方 `shownCap` 生命周期，
  *      `resolveClosingHeight()` 决定这一帧是记录当前设置还是沿用旧样式。
+ *   7. 把 `members !== undefined` 作为 body 的**实际挂载**信号传给
+ *      `useProcessScroll`：本组件在 `members === undefined` 时返回 `null`，
+ *      首帧没有 body；没有这个信号，观察器与定位在就绪后永远不会重建。
  *
  * 保留不动（关键）：
  *   - `capped` 计算 → 400px 高度上限（官方逐字保留，见 spec/MOTION-PLAN.md 6.4）
@@ -288,7 +291,12 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   const bodyRef = props.useGroupAction(grouped && !open, reveal)
   const contentRef = useRef<HTMLDivElement>(null)
   const bodyId = useId()
-  const { edges, events, initialize, realign } = useProcessScroll(bodyRef, contentRef, open, grouped)
+  // 改动 7：`members !== undefined` 是 body 的**实际挂载**等价信号。
+  // 本组件在数据未就绪时返回 `null`，首帧没有 body；只传 open/grouped 会让
+  // 绑定 effect 永远不重跑（观察器与定位都丢失）。
+  const { edges, events, initialize, realign } = useProcessScroll(
+    bodyRef, contentRef, open, grouped, members !== undefined,
+  )
   // ── 改动 2：自动展开的滚动定位 ──────────────────────────────────────────
   // 官方 `toggle` 在**手动**展开时调用 `initialize(...)`；自动展开不经过它，
   // 若不补这一步，body 会停在 `scrollTop = 0`。

@@ -3,7 +3,7 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
  *
- * 修改点（两处，其余逐字保留）：
+ * 修改点（三处，其余逐字保留）：
  *   1. `sync` 的 resize 分支不再用当次几何重判跟随意图。
  *      **根因**：body 默认开启滚动锚定（`overflow-anchor: auto`），内容在
  *      视口上方变高时浏览器会主动改 `scrollTop`。`ScrollFollow.sample()` 把
@@ -16,6 +16,13 @@
  *      `initialize()` 只是记下意图，要等**下一次** `sync('resize')` 才被消费；
  *      自动展开若在此之后没有尺寸变化，这次定位就永远丢失。`realign` 让
  *      调用方能在 DOM 更新后的同一帧里把意图兑现。
+ *   3. 新增 `bodyReady` 生命周期。`AutoGroupSeat` 在 `members === undefined`
+ *      时返回 `null`，因此首帧 `bodyRef.current === null`：绑定 effect 提前
+ *      返回，之后 `members` 到位却没有依赖变化 —— ResizeObserver 永远不会
+ *      重建，定位意图也永远没人兑现（真机表现为 body 停在顶部）。把就绪
+ *      信号纳入依赖后，就绪的那一帧重新绑定并立即兑现登记过的定位；
+ *      `interrupt()`、无效 body 与 cleanup 都丢弃无法兑现的意图，避免读者
+ *      接管之后仍被旧 jump 拽走。
  *
  * 逐字保留其余部分：这是 group body 的内部滚动跟随与边缘渐变，与
  * `AutoGroupSeat` 的 400px 上限配合工作。简化会改变手感，因此不做精简。
@@ -37,10 +44,13 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
  * @param contentRef - 无上限的内容元素，其尺寸变化报告增长。
  * @param open - 本地展开状态。
  * @param grouped - 当前展示模式是否保留 group 的高度上限。
+ * @param bodyReady - body 是否已实际挂载（`AutoGroupSeat` 传 `members !== undefined`）。
+ *   首帧为假时 body 不存在，观察器与定位都必须等到它变真。
  * @returns 边缘渐变、DOM 事件绑定、一次性定位意图的登记，以及立即兑现它的校准。
  */
 export function useProcessScroll(
   bodyRef: RefObject<HTMLDivElement>, contentRef: RefObject<HTMLDivElement>, open: boolean, grouped: boolean,
+  bodyReady: boolean,
 ): {
   edges: ScrollEdges
   events: Pick<DOMAttributes<HTMLDivElement>, 'onScroll' | 'onWheel' | 'onTouchStart' | 'onPointerDown' | 'onKeyDown'>
@@ -85,10 +95,20 @@ export function useProcessScroll(
   // `initialize` 只写 `initialPosition`，消费它的唯一入口是 `sync('resize')`。
   // 自动展开不经过官方 `toggle`，之后若没有尺寸变化，这次定位就永远丢失。
   const realign = useCallback(() => { sync('resize') }, [sync])
-  const interrupt = useCallback(() => {
+  // 取消未完成的原生运动。**只**中断动画、不碰定位意图：`open` / `grouped`
+  // 翻转时 effect 也要用它，而官方 `toggle` 会在同一次提交前登记定位意图
+  // （手动展开的定位），在这里清掉就等于吞掉官方行为。
+  const cancelAnimation = useCallback(() => {
     const body = bodyRef.current
     if (body !== null && follow.animating) follow.interrupt(body, scrollMetrics(body))
   }, [bodyRef, follow])
+  // 读者输入：中断动画并**作废**待执行的定位。意图是一次性的，读者一旦
+  // 接管（滚轮 / 触摸 / 指针 / 滚动键），之后任意一次合法 resize 都不该再
+  // 把位置拽走。
+  const interrupt = useCallback(() => {
+    initialPosition.current = null
+    cancelAnimation()
+  }, [cancelAnimation])
   const events = useMemo(() => ({
     onScroll: () => { sync('scroll') },
     onWheel: interrupt,
@@ -100,24 +120,33 @@ export function useProcessScroll(
   }), [interrupt, sync])
 
   useLayoutEffect(() => {
-    interrupt()
+    cancelAnimation()
     follow.reset()
     if (!grouped || !open) initialPosition.current = null
-  }, [follow, grouped, interrupt, open])
+  }, [follow, grouped, cancelAnimation, open])
   useLayoutEffect(() => {
     const body = bodyRef.current
-    if (body === null || !open || typeof ResizeObserver === 'undefined') return
+    if (body === null || !open || typeof ResizeObserver === 'undefined') {
+      // 无效 body 无法兑现任何已登记的定位：丢弃它，避免下一个 body 实例
+      // 或后续合法 resize 执行旧 jump。
+      initialPosition.current = null
+      return
+    }
     const unbind = follow.bind(body)
     const observer = new ResizeObserver(() => { sync('resize') })
     const onScrollEnd = (event: Event): void => { if (event.target === body) sync('scrollend') }
     body.addEventListener('scrollend', onScrollEnd)
     observer.observe(body)
     if (contentRef.current !== null) observer.observe(contentRef.current)
+    // body 就绪的这一帧必须重新采样并兑现登记过的定位：消费意图的唯一入口
+    // 是 resize 回调，而自动展开不保证之后还有尺寸变化。
+    sync('resize')
     return () => {
       unbind()
       observer.disconnect()
       body.removeEventListener('scrollend', onScrollEnd)
+      initialPosition.current = null
     }
-  }, [bodyRef, contentRef, follow, open, sync])
+  }, [bodyRef, contentRef, follow, open, bodyReady, sync])
   return { edges, events, initialize, realign }
 }

@@ -472,6 +472,12 @@ ChatNodeSeat → AssistantNodeView(props.useDisclosure) → AssistantMarkdown
 `useAutoDisclosure(autoOpen, resetVersion)`。版本变化清空**所有**人工覆盖
 （手动展开与手动收起，不区分来源），随后按**当前** `autoOpen` 重新派生。
 
+> **与官方 `useDisclosure` 的一处有意差异**：官方 reset 是强制折叠（直接
+> `expanded = false`），本插件只清除人工覆盖、再按当前自动状态派生。当前轮
+> 的行若仍处于自动展开窗口，它会保持展开，直到自动判据把它收起——因此
+> 「整轮折叠再展开」后两边的**可见时间点**可能不同。共同点是人工覆盖被
+> 清除、内层行不再与自动策略分叉。
+
 **为什么这不是可选启发式**：官方 reset 的语义就是"临时展开的上下文消失后
 复位"。保留本插件原有的"手动覆盖持续到自动状态改变"会在整轮折叠再展开时
 与官方行为分叉；用户已选择官方语义。

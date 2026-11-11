@@ -8,39 +8,35 @@
  *
  * 本文件验证两条消费链路都通过 `DisclosureResetContext` 订阅同一个
  * `SnapshotStore<number>`，并在版本变化后回到**当前** `autoOpen`：
- *   1. 思考路径 —— `AutoReasoningRow` 的 `autoOpenFor(...)` 判据；
+ *   1. 思考路径 —— **真实的 `AutoReasoningRow` 组件**；
  *   2. 工具路径 —— 生产的 `useAutoToolDisclosure`。
  *
- * ## 为什么需要两个加载期 shim
+ * ## 为什么是真实组件而不是探针
  *
- * 生产模块的**值**依赖在测试进程里不可解析（pnpm 严格安装布局不会安装
- * 依赖包的 devDependency）：
+ * 复刻接线的探针与源码脱节后仍会通过（把 `AutoReasoningRow` 的 reset 接线
+ * 删掉，探针照样绿）——那正是本次审查否定的测试有效性缺陷。这里改为在
+ * `module.registerHooks` 的加载期 shim 之下**渲染生产组件本身**：
  *
- * - `@deepseek-ai/dsh-client-store` 的引擎依赖 `zustand` 缺失
- *   （`use-tool-disclosure.ts` → `settings.ts` → 该包）；
- * - `@deepseek-ai/dsh-client-ui-primitives` 的 `clsx` 等缺失，且
- *   `AutoReasoningRow` 还 import CSS Module（Node 测试运行器没有对应加载器）。
+ * - `@deepseek-ai/dsh-client-ui-primitives` 的 `lib/index.js` 会拉进 `clsx`、
+ *   `react-dom`、shiki 等未安装的 devDependency，因此用最小替身导出本组件
+ *   真正用到的三个符号（`DisclosureRow` / `TextShimmer` /
+ *   `IconThinkOutlineRegular`）；
+ * - CSS Modules 由 Node 测试运行器直接加载会报未知扩展名，替身导出
+ *   「任意键都返回稳定类名」的 Proxy；
+ * - `@deepseek-ai/dsh-client-store` 的引擎依赖 `zustand` 未安装，替身提供本
+ *   插件用到的 `SnapshotStore` 四个成员。
  *
- * 因此：
- * - 用一个最小 `SnapshotStore` 替身顶替官方 store 包（只实现本插件用到的
- *   `getSnapshot` / `subscribe` / `set` / `update`），从而能**真实渲染**
- *   `useAutoToolDisclosure`；
- * - 思考路径退化为「探针 + 源码契约」：探针复刻 `AutoReasoningRow` 的接线，
- *   另有一条源码断言钉住真实组件确实订阅版本并传入 hook——组件本身无法导入，
- *   这条断言是防脱节的替代品。
+ * 思考状态从渲染出的 `DisclosureRow` 的 `open` prop 读取——这是生产组件把
+ * `useAutoDisclosure().open` 交给官方行的真实出口；用户操作通过同一实例的
+ * `onToggle` 触发，即生产 `toggle` 的接线。`following` 是 hook 自身的契约，
+ * 由 `auto-disclosure.spec.mjs` 的 R 组直接断言，这里不重复。
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
-import React, { useContext } from 'react'
+import React from 'react'
 import TestRenderer from 'react-test-renderer'
-
-import { useAutoDisclosure } from '../src/client/auto-disclosure.ts'
-import { autoOpenFor, isLatestAnchor, isLatestStep } from '../src/client/collapse-timing.ts'
-import { DisclosureResetContext, useDisclosureResetVersion } from '../src/client/disclosure-reset-context.ts'
-import { GroupOpenContext } from '../src/client/group-open-context.ts'
-import { ToolRowContext } from '../src/client/tool/tool-row-context.ts'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -62,32 +58,75 @@ const STORE_DOUBLE = `export function createSnapshotStore(init) {
   }
 }`
 
+/**
+ * 官方 UI primitives 的最小替身。
+ *
+ * 只导出 `AutoReasoningRow` 用到的三个符号。`DisclosureRow` 把生产组件传入的
+ * `open` / `onToggle` / `collapsedContent` / `children` 原样落到宿主节点上，
+ * 测试因此可以从真实渲染结果读取披露状态并触发用户操作。
+ */
+const PRIMITIVES_DOUBLE = `import { createElement } from 'react'
+export function DisclosureRow(props) {
+  return createElement(
+    'div',
+    {
+      'data-testid': 'disclosure-row',
+      'data-open': props.open ? 'true' : 'false',
+      onClick: props.onToggle,
+    },
+    props.collapsedContent,
+    props.children,
+  )
+}
+export function TextShimmer({ children }) {
+  return createElement('span', null, children)
+}
+export function IconThinkOutlineRegular() {
+  return null
+}`
+
+/** CSS Modules 的最小替身：任意键都返回稳定类名。 */
+const CSS_MODULE_DOUBLE = `export default new Proxy({}, {
+  get: (_, key) => (typeof key === 'string' ? 'css-' + key : undefined),
+})`
+
 registerHooks({
   /**
-   * 把官方 store 包解析到内联替身；其余 specifier 原样交给 Node。
-   * @param {string} specifier - 被导入的模块名。
-   * @param {object} context - 解析上下文。
-   * @param {Function} nextResolve - Node 的默认解析器。
-   * @returns {object} 解析结果。
+   * 用内联源码顶替宿主专属模块的**加载**结果；其余 URL 原样交给 Node。
+   *
+   * 这里拦截 `load` 而不是改写 `resolve`：替身源码需要 `import 'react'`，
+   * 而 `data:` URL 不是层级式 base，裸 specifier 无法从它解析；保留真实的
+   * `file:` URL 才能沿用 Node 的包解析。同一个 URL 只求值一次，生产组件与
+   * 测试因此拿到**同一个**模块实例（`DisclosureRow` 才能被 `findByType` 定位）。
+   * @param {string} url - 已完成解析的模块 URL。
+   * @param {object} context - 加载上下文。
+   * @param {Function} nextLoad - Node 的默认加载器。
+   * @returns {object} 加载结果。
    */
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@deepseek-ai/dsh-client-store') {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(STORE_DOUBLE)}`,
-        shortCircuit: true,
-      }
+  load(url, context, nextLoad) {
+    if (url.endsWith('/dsh-client-ui-primitives/lib/index.js')) {
+      return { format: 'module', source: PRIMITIVES_DOUBLE, shortCircuit: true }
     }
-    return nextResolve(specifier, context)
+    if (url.endsWith('/dsh-client-store/lib/index.js')) {
+      return { format: 'module', source: STORE_DOUBLE, shortCircuit: true }
+    }
+    if (url.startsWith('file:') && url.endsWith('.module.css')) {
+      return { format: 'module', source: CSS_MODULE_DOUBLE, shortCircuit: true }
+    }
+    return nextLoad(url, context)
   },
 })
 
 // 必须在 `registerHooks` 之后动态导入：静态导入的整个图在求值前就完成链接。
 const { createSnapshotStore } = await import('@deepseek-ai/dsh-client-store')
-const { useAutoExpandSettings } = await import('../src/client/settings.ts')
+const { DisclosureRow } = await import('@deepseek-ai/dsh-client-ui-primitives')
+const { AutoReasoningRow } = await import('../src/client/assistant/AutoReasoningRow.tsx')
+const { DisclosureResetContext, useDisclosureResetVersion } = await import(
+  '../src/client/disclosure-reset-context.ts'
+)
+const { GroupOpenContext } = await import('../src/client/group-open-context.ts')
+const { ToolRowContext } = await import('../src/client/tool/tool-row-context.ts')
 const { useAutoToolDisclosure } = await import('../src/client/tool/use-tool-disclosure.ts')
-
-/** 最近一次渲染得到的思考行 disclosure。 */
-let reasoning
 
 /** 最近一次渲染得到的工具行 disclosure。 */
 let tool
@@ -95,26 +134,19 @@ let tool
 /** 最近一次渲染读到的重置版本。 */
 let version
 
-/**
- * 思考路径探针：与 `AutoReasoningRow` 的接线逐字一致。
- *
- * 差别只在渲染结果——探针不渲染 UI，只把生产 hook 的返回值记下来。
- * @param {object} props - 两个坐标与流式状态。
- * @returns {null} 不渲染任何内容。
- */
-function ReasoningProbe({ running, step, anchorSeq }) {
-  const group = useContext(GroupOpenContext)
-  const settings = useAutoExpandSettings()
-  const resetVersion = useDisclosureResetVersion()
-  version = resetVersion
-  reasoning = useAutoDisclosure(autoOpenFor({
-    timing: settings.reasoningCollapseTiming,
-    done: !running,
-    isLatestBatch: isLatestStep(step, group.latestStep),
-    isLatestNode: isLatestAnchor(anchorSeq, group.latestStartedAnchorSeq),
-    enabled: settings.reasoningAutoExpand && group.open && group.auto,
-  }), resetVersion)
-  return null
+/** 展示策略替身：折叠态预览可用（只影响 `data-preview`，不参与本文件断言）。 */
+function usePresentation(selector) {
+  return selector({ settledReasoningPreview: true })
+}
+
+/** 正文 Slot 替身：展开时渲染一个可定位的占位。 */
+function renderSlot() {
+  return React.createElement('div', { 'data-testid': 'reasoning-body' })
+}
+
+/** 本地化替身：直接返回 key。 */
+function t(key) {
+  return key
 }
 
 /**
@@ -137,6 +169,8 @@ function VersionProbe() {
 
 /**
  * 把两条链路放进同一个外层 Turn 座位里。
+ *
+ * 思考路径渲染的是**生产 `AutoReasoningRow`**，没有任何接线副本。
  * @param {object} props - store、组状态、工具行状态与思考坐标。
  * @returns {object} React 元素。
  */
@@ -150,7 +184,15 @@ function Tree({ store, group, row, running, step, anchorSeq }) {
       React.createElement(
         ToolRowContext.Provider,
         { value: row },
-        React.createElement(ReasoningProbe, { running, step, anchorSeq }),
+        React.createElement(AutoReasoningRow, {
+          step,
+          anchorSeq,
+          text: '思考内容',
+          running,
+          usePresentation,
+          renderSlot,
+          t,
+        }),
         React.createElement(ToolProbe),
       ),
     ),
@@ -201,6 +243,25 @@ function rerender(renderer, store, group) {
 }
 
 /**
+ * 读取真实思考行当前交给官方行的披露状态。
+ * @param {object} renderer - `react-test-renderer` 实例。
+ * @returns {object} `DisclosureRow` 收到的 props（含 `open` 与 `onToggle`）。
+ */
+function reasoningOf(renderer) {
+  return renderer.root.findByType(DisclosureRow).props
+}
+
+/**
+ * 模拟点击思考行的标题：调用生产组件传给 `DisclosureRow` 的 `onToggle`。
+ * @param {object} renderer - `react-test-renderer` 实例。
+ */
+function pressReasoningToggle(renderer) {
+  TestRenderer.act(() => {
+    reasoningOf(renderer).onToggle()
+  })
+}
+
+/**
  * 递增外层 Turn 的重置版本（模拟官方 `disclosureReset.set(...)`）。
  * @param {object} store - 重置版本存储。
  */
@@ -210,19 +271,27 @@ function bump(store) {
   })
 }
 
+// ── 接入自检 ───────────────────────────────────────────────────────────
+
+test('真实接入：树里渲染的是生产 AutoReasoningRow 而非探针', () => {
+  const renderer = mount(createSnapshotStore(0))
+  // `AutoReasoningRow` 是 `memo(...)`；`react-test-renderer` 把组件实例记在
+  // 被包装的函数上，因此按 `.type` 查找。
+  const component = AutoReasoningRow.type ?? AutoReasoningRow
+  assert.ok(renderer.root.findByType(component), '必须挂载真实组件')
+  assert.equal(reasoningOf(renderer).open, true)
+})
+
 // ── 当前轮：reset 回到展开 ─────────────────────────────────────────────
 
 test('思考路径：手动折叠后外层 reset 回到当前自动状态（展开）', () => {
   const store = createSnapshotStore(0)
-  mount(store)
-  assert.equal(reasoning.open, true)
-  assert.equal(reasoning.following, true)
-  TestRenderer.act(() => { reasoning.setOpen(false) })
-  assert.equal(reasoning.open, false)
-  assert.equal(reasoning.following, false)
+  const renderer = mount(store)
+  assert.equal(reasoningOf(renderer).open, true)
+  pressReasoningToggle(renderer)
+  assert.equal(reasoningOf(renderer).open, false, '手动折叠应生效')
   bump(store)
-  assert.equal(reasoning.open, true, 'reset 后按当前 autoOpen（true）派生')
-  assert.equal(reasoning.following, true, 'reset 后重新跟随自动策略')
+  assert.equal(reasoningOf(renderer).open, true, 'reset 后按当前 autoOpen（true）派生')
 })
 
 test('工具路径：手动折叠后外层 reset 回到当前自动状态（展开）', () => {
@@ -237,28 +306,27 @@ test('工具路径：手动折叠后外层 reset 回到当前自动状态（展�
 
 test('两条路径共用同一个版本：一次递增同时重置', () => {
   const store = createSnapshotStore(0)
-  mount(store)
-  TestRenderer.act(() => {
-    reasoning.setOpen(false)
-    tool.setExpanded(false)
-  })
-  assert.equal(reasoning.open, false)
+  const renderer = mount(store)
+  pressReasoningToggle(renderer)
+  TestRenderer.act(() => { tool.setExpanded(false) })
+  assert.equal(reasoningOf(renderer).open, false)
   assert.equal(tool.expanded, false)
   bump(store)
-  assert.equal(reasoning.open, true)
+  assert.equal(reasoningOf(renderer).open, true)
   assert.equal(tool.expanded, true)
 })
 
-test('隐藏不卸载：版本递增发生在同一棵挂载树上', () => {
+test('连续 reset：不卸载组件也能重复响应版本变化', () => {
   const store = createSnapshotStore(0)
   const renderer = mount(store)
-  TestRenderer.act(() => { reasoning.setOpen(false) })
+  pressReasoningToggle(renderer)
   bump(store)
-  assert.equal(reasoning.open, true, '没有重挂载也会响应版本变化')
+  assert.equal(reasoningOf(renderer).open, true, '没有重挂载也会响应版本变化')
   // 再折叠一次、再重置一次，证明订阅不是一次性的。
-  TestRenderer.act(() => { reasoning.setOpen(false) })
+  pressReasoningToggle(renderer)
+  assert.equal(reasoningOf(renderer).open, false)
   bump(store)
-  assert.equal(reasoning.open, true)
+  assert.equal(reasoningOf(renderer).open, true)
   renderer.unmount()
 })
 
@@ -266,14 +334,12 @@ test('隐藏不卸载：版本递增发生在同一棵挂载树上', () => {
 
 test('思考路径：历史自动状态（折叠）下 reset 清除手动展开', () => {
   const store = createSnapshotStore(0)
-  mount(store, HISTORY_GROUP)
-  assert.equal(reasoning.open, false)
-  TestRenderer.act(() => { reasoning.setOpen(true) })
-  assert.equal(reasoning.open, true)
-  assert.equal(reasoning.following, false)
+  const renderer = mount(store, HISTORY_GROUP)
+  assert.equal(reasoningOf(renderer).open, false)
+  pressReasoningToggle(renderer)
+  assert.equal(reasoningOf(renderer).open, true, '手动展开应生效')
   bump(store)
-  assert.equal(reasoning.open, false, 'reset 后按当前 autoOpen（false）派生')
-  assert.equal(reasoning.following, true, '手动展开同样被清除——不区分来源')
+  assert.equal(reasoningOf(renderer).open, false, 'reset 后按当前 autoOpen（false）派生')
 })
 
 test('工具路径：历史自动状态（折叠）下 reset 清除手动展开', () => {
@@ -289,7 +355,7 @@ test('工具路径：历史自动状态（折叠）下 reset 清除手动展开'
 test('autoOpen 翻转与 reset 同时发生：按翻转后的自动状态派生', () => {
   const store = createSnapshotStore(0)
   const renderer = mount(store)
-  TestRenderer.act(() => { reasoning.setOpen(false) })
+  pressReasoningToggle(renderer)
   // 组收起（autoOpen→false）与 reset 在同一轮发生。
   TestRenderer.act(() => {
     renderer.update(React.createElement(Tree, {
@@ -297,8 +363,7 @@ test('autoOpen 翻转与 reset 同时发生：按翻转后的自动状态派生'
     }))
     store.set(store.getSnapshot() + 1)
   })
-  assert.equal(reasoning.open, false)
-  assert.equal(reasoning.following, true)
+  assert.equal(reasoningOf(renderer).open, false)
 })
 
 // ── 版本未变：人工覆盖持续生效 ─────────────────────────────────────────
@@ -306,21 +371,19 @@ test('autoOpen 翻转与 reset 同时发生：按翻转后的自动状态派生'
 test('版本未变时人工覆盖持续生效（不误清）', () => {
   const store = createSnapshotStore(3)
   const renderer = mount(store)
-  TestRenderer.act(() => { reasoning.setOpen(false) })
+  pressReasoningToggle(renderer)
+  assert.equal(reasoningOf(renderer).open, false)
   rerender(renderer, store, CURRENT_GROUP)
-  assert.equal(reasoning.open, false, '版本未变不得清空覆盖')
-  assert.equal(reasoning.following, false)
+  assert.equal(reasoningOf(renderer).open, false, '版本未变不得清空覆盖')
 })
 
 test('版本初值非零时按「变化」而非「非零」判定', () => {
   const store = createSnapshotStore(5)
-  mount(store)
-  assert.equal(version, 5)
-  TestRenderer.act(() => { reasoning.setOpen(false) })
-  assert.equal(reasoning.open, false)
+  const renderer = mount(store)
+  pressReasoningToggle(renderer)
+  assert.equal(reasoningOf(renderer).open, false, '挂载时的非零初值不构成 reset')
   bump(store)
-  assert.equal(version, 6)
-  assert.equal(reasoning.open, true)
+  assert.equal(reasoningOf(renderer).open, true, '版本递增才重置')
 })
 
 // ── 无 Provider：默认版本 0 ────────────────────────────────────────────
@@ -332,9 +395,11 @@ test('无 Provider 时重置版本为 0 且不抛错', () => {
   assert.equal(version, 0, '没有外层座位时不应伪造版本变化')
 })
 
-// ── 真实组件的接线（不可导入，用源码契约替代） ─────────────────────────
+// ── 补充（静态契约）：真实组件的接线不得被改回 ─────────────────────────
+// 行为证明由上面的真实渲染承担；这两条只在源码层钉住「必须传参」，
+// 防止未来重构把 resetVersion 参数悄悄丢掉。
 
-test('两条生产消费链路都订阅版本并传给生产 hook', () => {
+test('静态契约：两条生产消费链路都订阅版本并传给生产 hook', () => {
   const reasoningSource = readFileSync(
     new URL('../src/client/assistant/AutoReasoningRow.tsx', import.meta.url), 'utf8',
   )

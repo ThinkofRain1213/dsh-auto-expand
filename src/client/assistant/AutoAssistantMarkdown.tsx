@@ -32,6 +32,7 @@ import type {
 } from '../contract/slots.ts'
 import type { AssistantBlock } from '../contract/snapshot.ts'
 import { markdownLabels } from './markdown-labels.ts'
+import { reasoningText } from './reasoning-text.ts'
 import { AutoReasoningRow } from './AutoReasoningRow.tsx'
 import css from './AutoAssistantMarkdown.module.css'
 
@@ -120,8 +121,13 @@ export const AutoAssistantMarkdown = memo(function AutoAssistantMarkdown({
         )
         break
       case 'reasoning':
-        // 只有非空白文本产生独立行；空白的流式尾部不产生行。
-        if (block.text.trim() === '') break
+        // 只有**显示文本**非空白才产生独立行：`<signature>` 协议块剥离后为空
+        // 时整行不渲染。判据必须取 `reasoningText` 的结果而不是原始文本——
+        // 否则「整段只有协议内容」的思考仍会创建 `ProcessReasoning` 包装，
+        // `AutoReasoningRow` 自己返回 null，页面上留下一个空的
+        // `[data-turn-process-inline]` 外壳（整轮折叠时还会带上 hidden 属性）。
+        // 空白的流式尾部同样不产生行。
+        if (reasoningText(block.text).trim() === '') break
         rendered.push(
           <ProcessReasoning
             key={i}

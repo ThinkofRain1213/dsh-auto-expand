@@ -33,9 +33,9 @@ import { AutoFlow } from './flow/AutoFlow.tsx'
 import { AutoAssistantNodeView } from './assistant/AutoAssistantNodeView.tsx'
 import { makeAutoToolCallTree } from './tool/AutoToolCallTree.tsx'
 import { SettingsCard } from './settings-card.tsx'
-import { SETTINGS_NS, en, zh } from './locales.ts'
-import { AUTO_EXPAND_NAMESPACE, attachSettingsForm, type ConfigFormLike } from './settings.ts'
-import type { AutoExpandClientContext, AutoExpandSettingsContext } from './contract/client-services.d.ts'
+import { SETTINGS_NS } from './locales.ts'
+import { installOptionalSettings } from './settings.ts'
+import type { AutoExpandClientContext } from './contract/client-services.d.ts'
 
 /**
  * 本插件依赖的 cordis 服务。
@@ -62,12 +62,17 @@ const WRAPPER_COMPONENTS = {
  *
  * 两件事：
  *  1. 包裹三个渲染组件——**核心功能**，只依赖 `slots`，永远挂载；
- *  2. 设置卡片与两个开关——**可选功能**，`locale` 与 `configForms` 就绪时
- *     才挂载。缺任意一个就让插件以默认值（全开）工作，而不是整体失效。
+ *  2. 设置页——**可选功能**，拆成两个互相独立的 inject（见
+ *     `installOptionalSettings`）：`configForms` 就绪才接管写入权威，
+ *     `locale` 就绪才注册字典与卡片。
  *
- * 第 2 步用 `ctx.inject(deps, cb)` 而不是 `ctx.get()` 判空：`get()` 在
- * `apply` 时刻读，服务晚到就永久错过；`inject` 没有这个竞态，且子作用域
- * 随父 fiber 一起销毁，不需要手动清理。
+ * 旧实现把两者绑在同一个 `inject(['locale', 'configForms'], …)` 里，任何
+ * 一个服务晚到/缺失都会连带禁掉另一个。缺任意一个都应让插件以默认值
+ * （全开）工作，而**不是**整体失效；禁止 `ready=false` 式禁用。
+ *
+ * 用 `ctx.inject(deps, cb)` 而不是 `ctx.get()` 判空：`get()` 在 `apply`
+ * 时刻读，服务晚到就永久错过；`inject` 没有这个竞态，且子作用域随父 fiber
+ * 一起销毁，不需要手动清理。
  * @param ctx - 客户端 context，携带 slot 注册表。
  */
 export function apply(ctx: Context): void {
@@ -76,22 +81,13 @@ export function apply(ctx: Context): void {
   // ── 核心：渲染包裹 ──────────────────────────────────────────────────
   client.effect(() => installWrappers(client, WRAPPER_COMPONENTS), 'dsh-auto-expand: 包裹 flow、assistant-step 与 tool-call')
 
-  // ── 可选：设置页 ────────────────────────────────────────────────────
-  client.inject(['locale', 'configForms'], (scope) => {
-    const scoped = scope as unknown as AutoExpandSettingsContext
-
-    scoped.effect(() => scoped.locale.register(SETTINGS_NS, { zh, en }), 'dsh-auto-expand: 字典')
-
+  // ── 可选：设置页（configForms 接管 与 locale 卡片 各自独立注入） ─────
+  installOptionalSettings(client, (scope) => {
     // key 必须是本包的 bundle 名（见 settings-card.tsx 顶部注释）。
-    scoped.slots.inject('plugins.bundle.config', () => scoped.slots.register({
+    scope.slots.inject('plugins.bundle.config', () => scope.slots.register({
       name: 'plugins.bundle.config',
       key: 'dsh-auto-expand',
       locale: SETTINGS_NS,
     }, SettingsCard))
-
-    // 命名空间 = Host 半边的 Loader entry id，必须与 cordis.patch.yml 一致。
-    scoped.effect(() => attachSettingsForm(
-      scoped.configForms.get<Record<string, boolean>>(AUTO_EXPAND_NAMESPACE) as unknown as ConfigFormLike,
-    ), 'dsh-auto-expand: 接管设置')
   })
 }

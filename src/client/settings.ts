@@ -20,6 +20,10 @@ import {
   DEFAULT_INSPECT_BUTTON_HIDE_SCOPE, type InspectButtonHideScope,
 } from './inspect-button-scope.ts'
 import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
+import { SETTINGS_NS, en, zh } from './locales.ts'
+import type {
+  AutoExpandClientContext, ConfigFormsService, LocaleService,
+} from './contract/client-services.d.ts'
 
 /** 本插件设置命名空间（= Host 半边在 `cordis.patch.yml` 里的 entry id）。 */
 export const AUTO_EXPAND_NAMESPACE = 'auto-expand'
@@ -74,9 +78,29 @@ export interface AutoExpandSettings {
 
 /** `configForms.get()` 返回的最小契约（只取本插件用到的部分）。 */
 export interface ConfigFormLike {
-  getSnapshot(): { readonly value: Partial<AutoExpandSettings> | undefined }
+  /** @returns 当前同步快照；首次 Host 视图到达前 `value` 为 `undefined`。 */
+  getSnapshot(): { readonly value?: Partial<AutoExpandSettings> | undefined }
   subscribe(listener: () => void): () => void
   set(field: string, value: unknown): Promise<boolean>
+}
+
+/**
+ * 只注入 `configForms` 的作用域。
+ *
+ * 故意**不**声明 `locale`：写入权威与展示文案是两件独立的事，见
+ * `installOptionalSettings`。
+ */
+export interface ConfigFormsScope extends AutoExpandClientContext {
+  readonly configForms: ConfigFormsService
+}
+
+/**
+ * 只注入 `locale` 的作用域。
+ *
+ * 同样故意不声明 `configForms`：卡片显示与写入接管互不依赖。
+ */
+export interface LocaleScope extends AutoExpandClientContext {
+  readonly locale: LocaleService
 }
 
 /**
@@ -148,10 +172,58 @@ export function attachSettingsForm(form: ConfigFormLike): () => void {
 }
 
 /**
+ * 安装两个**互相独立**的可选注入。
+ *
+ * 为什么必须拆开：`configForms` 决定「写入权威是否存在」，`locale` 决定
+ * 「设置卡片是否显示」。把它们绑在同一个 inject 里，任何一个晚到/缺失都会
+ * 连带禁掉另一个：
+ *
+ *  - 只有 `locale` 晚到 → 写入接管被无谓推迟，用户这段时间的修改没有持久化；
+ *  - 只有 `configForms` 缺失 → 卡片也不渲染，用户看不到「默认开启」的选项。
+ *
+ * 拆分后的降级契约（**缺服务不关闭插件**）：
+ *
+ *  - `configForms` 缺失 → 不接管表单（`setAutoExpandSetting` 返回 false，本地
+ *    快照保持默认值），但插件默认开启的行为不变；
+ *  - `locale` 缺失 → 不注册字典/卡片，但写入接管照常生效。
+ *
+ * 这里**不**使用 `ready=false`、缺服务禁用或超时后禁用：缺服务只降低可配置性，
+ * 不改变默认行为。晚到窗口内默认值可能先生效，作为已知限制记录。
+ *
+ * @param ctx - 客户端 context。
+ * @param registerCard - 注册设置卡片的回调（需要 `locale` 与 `slots` 就绪）。
+ */
+export function installOptionalSettings(
+  ctx: AutoExpandClientContext,
+  registerCard: (scope: LocaleScope) => void,
+): void {
+  // 写入权威：官方 ConfigForm 的串行 queue / writeGeneration / recovery。
+  ctx.inject(['configForms'], (scope) => {
+    const forms = scope as unknown as ConfigFormsScope
+    forms.effect(
+      () => attachSettingsForm(
+        forms.configForms.get<Partial<AutoExpandSettings>>(AUTO_EXPAND_NAMESPACE),
+      ),
+      'dsh-auto-expand: 接管设置',
+    )
+  })
+
+  // 展示：字典 + 卡片，只依赖 locale。
+  ctx.inject(['locale'], (scope) => {
+    const localized = scope as unknown as LocaleScope
+    localized.effect(
+      () => localized.locale.register(SETTINGS_NS, { zh, en }),
+      'dsh-auto-expand: 字典',
+    )
+    registerCard(localized)
+  })
+}
+
+/**
  * 写入一个开关。
  *
- * 乐观：先更新本地快照，再写 Host；写失败时回滚到 Host 的值。
- * 这样开关切换不会因为 RPC 往返而卡顿。具体规则与回滚时机见
+ * 乐观：先更新本地快照，再写 Host。之后的对账（接受/拒绝/抛错）由官方
+ * `ConfigForm` 的 recovery 与订阅完成，插件不再回滚第二次。具体规则见
  * `settings-write.ts`（那里是可单测的纯逻辑）。
  * @param field - 字段名。
  * @param value - 新值。

@@ -14,7 +14,7 @@
  *  - **writeGeneration**：每次写入递增，只有最新一次写入的结算能发布到镜像；
  *  - **recover**：Host 明确拒绝时重新读取 Host 真值并通知订阅者；被更新写入
  *    取代的失败不 recover，交给后来者；
- *  - 传输失败直接 reject（官方不做 recovery）。
+ *  - 传输失败直接 reject（官方**不做** recovery，也**不会**再发一次通知）。
  *
  * 因此插件**不能再回滚一次整份快照**——那是第二份权威：
  *
@@ -23,7 +23,10 @@
  *  2. 它与官方 recovery 竞争，最终值取决于谁后到。
  *
  * 本函数只负责「立即投影」这一件事：把用户的选择同步到本地快照，然后交给
- * `form.set`。之后无论接受、拒绝还是抛错，对账都由 form 的订阅完成。
+ * `form.set`。Host 拒绝由官方 recovery 与订阅对账；传输失败没有官方对账者，
+ * 由调用方（`settings.ts` 的 `setAutoExpandSetting`）在本函数返回 false 后
+ * 从 form 的当前权威快照 `syncFrom(form)` 对账一次，并用本地写入序号保证
+ * 只有最新一次写入的失败才会对账。
  */
 
 /** 可观察、可写入的快照存储（`SnapshotStore` 的最小形状）。 */
@@ -52,14 +55,14 @@ export interface OptimisticForm {
  *  1. **没有写入通道就不改本地状态**。否则开关视觉上切换了、Host 从未收到
  *     写入，重启后变回去。
  *  2. **只投影一次**。乐观值通过 `set` 同步到快照后，不再写第二次——
- *     拒绝/抛错都不回滚，权威对账交给官方 form 的订阅。
+ *     拒绝/抛错都不回滚；Host 拒绝由官方 recovery 对账，传输失败由调用方
+ *     的 `syncFrom(form)` 对账。
  *  3. **传输失败不抛出**。调用方是 `void setAutoExpandSetting(...)`，抛出会
  *     变成未捕获的 promise rejection。
  *
- * 已知边界：官方对**传输失败**不做 recovery（只有 Host 明确拒绝才 recover），
- * 因此这条路径上乐观值会保留到下一次官方通知（另一端写入、重新连接等），
- * 期间本地显示可能领先于 Host。这是"权威只有一份"的必然代价，不在插件里
- * 另造回滚来掩盖它。
+ * 已知边界：官方对**传输失败**不做 recovery，也不会再发一次通知。插件不再
+ * 用第二次回滚掩盖它，而是在本函数返回 false 后立刻从 form 的当前快照
+ * 对账（见 `setAutoExpandSetting`），因此不存在「等下一次通知」的无界窗口。
  *
  * @param store - 本地快照存储。
  * @param form - 官方配置表单；`undefined` 表示没有写入通道。
@@ -81,8 +84,9 @@ export async function writeOptimistic<Snapshot extends object, Field extends key
   try {
     return await form.set(String(field), value)
   } catch {
-    // 传输失败：官方 form 不会 recover，这里既不能伪造成"已接受"，也不能
-    // 自己回滚去当第二份权威。保持投影，等下一次官方通知对账。
+    // 传输失败：官方 form 不会 recover。这里既不伪装成"已接受"，也不自行
+    // 回滚（那是第二份权威）；保持投影并返回 false，由调用方从 form 的当前
+    // 快照对账。
     return false
   }
 }

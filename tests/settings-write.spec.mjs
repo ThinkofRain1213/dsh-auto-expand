@@ -10,16 +10,22 @@
  *  - **writeGeneration**：每次写入递增，只有「最新一次写入」的结算可以发布到镜像；
  *  - **recover**：Host 明确拒绝时重新读取 Host 真值；但**被更新写入取代**的失败
  *    不 recover（交给后来者），否则旧快照会覆盖新写入；
- *  - 传输失败直接 reject（官方不做 recovery）。
+ *  - 传输失败直接 reject（官方**不做** recovery，也不会再发一次「下一次通知」）。
  *
  * 因此插件侧**不允许**再维护第二份整份快照回滚：那会
  *  1. 把**别的字段**已经成功的写入一起覆盖回旧值（A 失败时连 B 的成功一起回滚）；
  *  2. 与官方 recovery 竞争，最终值取决于谁后到。
  *
- * 本文件因此钉住两条契约：
+ * 但传输异常这条路径上官方没有对账者，乐观值会无界领先 Host。因此
+ * `setAutoExpandSetting` 在写入未被接受时，从 form 的**当前权威快照**对账一次
+ * （不是 previous 快照，也不是 per-field 回滚），并用单调递增的 `writeSeq`
+ * 守住：只有「最新一次本地写入」的结算才有权对账，过期失败绝不覆盖更新的
+ * 乐观值。
+ *
+ * 本文件因此钉住三条契约：
  *  - 纯 `writeOptimistic`：只做「立即投影」，拒绝/抛错都不回滚；
- *  - 接到真实 `settingsSource` + `attachSettingsForm` 上：由 form 的订阅完成
- *    唯一一次权威对账。
+ *  - 传输失败：由 `settings.ts` 的 `syncFrom(form)` 立即对账，不依赖未来的官方通知；
+ *  - 过期失败：seq 落后时不得对账（否则会覆盖 B 的乐观值）。
  *
  * ## 为什么用 stateful fake form
  *
@@ -203,15 +209,17 @@ function resetSettings() {
 }
 
 /**
- * 记录 `settingsSource` 的每一次快照替换。
+ * 记录 `settingsSource` 的每一次快照替换，并在用例结束时退订。
+ * @param t - Node test context（用于注册 cleanup）。
  * @returns 快照序列（首项是当前值）。
  */
-function recordSnapshots() {
+function recordSnapshots(t) {
   const snapshots = [settingsSource.getSnapshot()]
   const unsubscribe = settingsSource.subscribe(() => {
     snapshots.push(settingsSource.getSnapshot())
   })
-  return { snapshots, unsubscribe }
+  t.after(unsubscribe)
+  return { snapshots }
 }
 
 // ── 纯 writeOptimistic：只负责立即投影 ──────────────────────────────────
@@ -251,12 +259,14 @@ test('Host 拒绝：保留乐观投影，不写第二份整份回滚', async () 
   assert.equal(store.sets.length, 1, '只允许一次乐观写入，不允许回滚写入')
 })
 
-test('写入抛错：不抛出、也不回滚', async () => {
+test('写入抛错：不抛出、也不自行回滚（对账由 settings.ts 的 syncFrom 负责）', async () => {
   const store = fakeStore({ a: true, b: false })
   // 调用方是 `void setAutoExpandSetting(...)`，抛出会变成未捕获 rejection。
+  // 纯函数只负责「立即投影」：它没有 form 快照可读，也不许写第二份旧快照；
+  // 权威对账由 `setAutoExpandSetting` 在本函数返回 false 后调用 `syncFrom(form)` 完成。
   const accepted = await writeOptimistic(store, fakeForm('reject'), 'a', false)
   assert.equal(accepted, false)
-  assert.deepEqual(store.getSnapshot(), { a: false, b: false }, '传输失败也由官方通知对账')
+  assert.deepEqual(store.getSnapshot(), { a: false, b: false }, '纯投影保持，回滚不属于这里')
   assert.equal(store.sets.length, 1)
 })
 
@@ -266,35 +276,35 @@ test('多字段快照：只改目标字段，其余原样保留', async () => {
   assert.deepEqual(store.getSnapshot(), { groupAutoExpand: true, reasoningAutoExpand: false })
 })
 
-// ── 接到真实 settingsSource：官方订阅是唯一对账者 ──────────────────────
+// ── 接到真实 settingsSource：form 快照是唯一权威 ──────────────────────
 
-test('Host 拒绝：只投影一次，由官方 recovery 对账回 Host 真值', async () => {
+test('Host 拒绝：只投影一次，由官方 recovery 对账回 Host 真值', async (t) => {
   resetSettings()
   const { form } = statefulForm(
     { groupAutoExpand: true, reasoningAutoExpand: true, toolAutoExpand: true },
     [{ ok: false }],
   )
   attachSettingsForm(form)
-  const { snapshots } = recordSnapshots()
+  const { snapshots } = recordSnapshots(t)
 
   const accepted = await setAutoExpandSetting('groupAutoExpand', false)
 
   assert.equal(accepted, false)
   assert.equal(snapshots.length, 3,
-    '只允许「初始 + 乐观投影 + 官方对账」三次快照，插件不得插入回滚')
+    '只允许「初始 + 乐观投影 + 官方对账」三次快照，拒绝后的 syncFrom 必须是 no-op')
   assert.equal(snapshots[1].groupAutoExpand, false, '先乐观投影')
   assert.equal(snapshots[2].groupAutoExpand, true, '官方 recovery 必须对账回 Host 真值')
   assert.equal(settingsSource.getSnapshot().groupAutoExpand, true)
 })
 
-test('A 延迟失败、B 成功：A 的旧快照不得覆盖 B 的乐观值与成功值', async () => {
+test('A 延迟失败、B 成功：A 的旧快照不得覆盖 B 的乐观值与成功值', async (t) => {
   resetSettings()
   const { form } = statefulForm(
     { groupAutoExpand: true, reasoningAutoExpand: true, toolAutoExpand: true },
     [{ ok: false }, { ok: true }],
   )
   attachSettingsForm(form)
-  const { snapshots } = recordSnapshots()
+  const { snapshots } = recordSnapshots(t)
 
   // 两次写入都在队列里：A 先被 Host 拒绝，B 随后成功。
   const first = setAutoExpandSetting('groupAutoExpand', false)
@@ -313,30 +323,56 @@ test('A 延迟失败、B 成功：A 的旧快照不得覆盖 B 的乐观值与�
   assert.equal(settingsSource.getSnapshot().reasoningAutoExpand, false, 'B 成功值必须保留')
 })
 
-test('传输失败：不抛出、不回滚，等下一次官方通知对账', async () => {
+test('传输失败：立即从 form 当前快照对账，不等待未来的官方通知', async (t) => {
   resetSettings()
-  const { form, applyExternal } = statefulForm(
+  const { form } = statefulForm(
     { groupAutoExpand: true, reasoningAutoExpand: true, toolAutoExpand: true },
     [{ throw: new Error('rpc failed') }],
   )
   attachSettingsForm(form)
-  const { snapshots } = recordSnapshots()
+  const { snapshots } = recordSnapshots(t)
 
-  // 官方对传输失败不做 recovery；插件既不能伪装成接受，也不能自己回滚。
+  // 官方对传输失败不做 recovery，也**不会**再发一次通知：必须由插件从 form
+  // 的当前权威快照（Host 真值 true）对账，否则本地会无界领先 Host。
   assert.equal(await setAutoExpandSetting('groupAutoExpand', false), false)
-  assert.equal(snapshots.length, 2, '只有一次乐观投影，没有插件回滚')
-  assert.equal(settingsSource.getSnapshot().groupAutoExpand, false, '投影保持，等待官方通知')
 
-  // 之后任意一次权威通知（另一端写入 / 重新连接）负责对账。
-  applyExternal({ groupAutoExpand: true })
-  assert.equal(settingsSource.getSnapshot().groupAutoExpand, true)
+  assert.equal(snapshots.length, 3, '初始 + 乐观投影 + 插件对账，恰好三次')
+  assert.equal(snapshots[1].groupAutoExpand, false, '先乐观投影')
+  assert.equal(snapshots[2].groupAutoExpand, true, '随后从 form 快照对账回 Host 真值')
+  assert.equal(settingsSource.getSnapshot().groupAutoExpand, true, '不得停在领先 Host 的值上')
 })
 
-test('外部同步：Host 值变化直接跟随，且不为未变化字段制造快照', () => {
+test('传输失败后 B 成功：过期失败不得覆盖 B 的乐观值与成功值', async (t) => {
+  resetSettings()
+  const { form } = statefulForm(
+    { groupAutoExpand: true, reasoningAutoExpand: true, toolAutoExpand: true },
+    [{ throw: new Error('rpc failed') }, { ok: true }],
+  )
+  attachSettingsForm(form)
+  const { snapshots } = recordSnapshots(t)
+
+  // 串行 queue：A 先失败（传输异常），B 随后成功。A 的结算发生在 B 的乐观
+  // 投影之后；若 A 失败时无条件下对账，就会用 form 的旧快照覆盖 B 的乐观值。
+  const first = setAutoExpandSetting('groupAutoExpand', false)
+  const second = setAutoExpandSetting('reasoningAutoExpand', false)
+  await Promise.all([first, second])
+
+  const projected = snapshots.findIndex(snapshot => snapshot.reasoningAutoExpand === false)
+  assert.ok(projected >= 0, 'B 必须被乐观投影')
+  assert.equal(
+    snapshots.slice(projected + 1).some(snapshot => snapshot.reasoningAutoExpand === true),
+    false,
+    'B 投影之后不允许出现 A 的过期对账快照（会覆盖 B 的值）',
+  )
+  assert.equal(settingsSource.getSnapshot().groupAutoExpand, true, 'A 传输失败，值回到 Host 真值')
+  assert.equal(settingsSource.getSnapshot().reasoningAutoExpand, false, 'B 的成功值必须保留')
+})
+
+test('外部同步：Host 值变化直接跟随，且不为未变化字段制造快照', (t) => {
   resetSettings()
   const { form, applyExternal } = statefulForm({ groupAutoExpand: true }, [])
   attachSettingsForm(form)
-  const { snapshots } = recordSnapshots()
+  const { snapshots } = recordSnapshots(t)
 
   applyExternal({ groupAutoExpand: false, toolAutoExpand: false })
 

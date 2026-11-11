@@ -94,10 +94,18 @@ const FLOW_SLOT = 'conversation.chat.flow'
 const NODE_SLOT = 'conversation.chat.node'
 const CARD_SLOT = 'plugins.bundle.config'
 
-/** `installWrappers` 的成功日志不属于断言对象，测试输出保持干净。 */
-const realInfo = console.info
-console.info = () => {}
-test.after(() => { console.info = realInfo })
+/**
+ * 驱动真实 `apply`，只静音 `installWrappers` 的成功日志。
+ *
+ * 用 `t.mock.method` 做**用例级** mock：Node 在每个用例结束后自动恢复，
+ * 不会污染其他测试文件的 `console.info`。
+ * @param t - Node test context。
+ * @param ctx - fake cordis context。
+ */
+function applyQuietly(t, ctx) {
+  t.mock.method(console, 'info', () => {})
+  apply(ctx)
+}
 
 /** 构造一个有状态假 `configForms` 表单。 */
 function fakeConfigForm(value) {
@@ -243,17 +251,17 @@ test('inject 硬依赖只有 slots（设置服务全部可选）', () => {
   assert.deepEqual(inject, ['slots'])
 })
 
-test('configForms 接管与 locale 注册是两个独立的 inject', () => {
+test('configForms 接管与 locale 注册是两个独立的 inject', (t) => {
   resetSettings()
   const harness = makeHarness({ services: ['configForms', 'locale'] })
 
-  apply(harness.ctx)
+  applyQuietly(t, harness.ctx)
 
   assert.deepEqual(harness.injectCalls, [['configForms'], ['locale']],
     '两个 inject 的依赖集合必须拆开：configForms 不依赖 locale，反之亦然')
 })
 
-test('仅缺 locale：设置接管仍然生效', () => {
+test('仅缺 locale：设置接管仍然生效', (t) => {
   resetSettings()
   const form = fakeConfigForm({
     groupAutoExpand: false,
@@ -268,7 +276,7 @@ test('仅缺 locale：设置接管仍然生效', () => {
   })
   const harness = makeHarness({ services: ['configForms'], form })
 
-  apply(harness.ctx)
+  applyQuietly(t, harness.ctx)
 
   assert.deepEqual(harness.configFormGets, ['auto-expand'],
     '只要 configForms 就绪，就必须接管设置表单（不能等 locale）')
@@ -279,11 +287,11 @@ test('仅缺 locale：设置接管仍然生效', () => {
   assertWrappersInstalled(harness)
 })
 
-test('configForms 永久缺失：不接管表单，但卡片仍注册且默认开启', async () => {
+test('configForms 永久缺失：不接管表单，但卡片仍注册且默认开启', async (t) => {
   resetSettings()
   const harness = makeHarness({ services: ['locale'] })
 
-  apply(harness.ctx)
+  applyQuietly(t, harness.ctx)
 
   assert.deepEqual(harness.configFormGets, [], 'configForms 缺失时不得接管表单')
   assert.equal(harness.localeRegistrations.length, 1, 'locale 就绪时字典必须注册')
@@ -304,11 +312,11 @@ test('configForms 永久缺失：不接管表单，但卡片仍注册且默认�
   assertWrappersInstalled(harness)
 })
 
-test('两个设置服务都缺失：installWrappers 仍运行，默认开启', () => {
+test('两个设置服务都缺失：installWrappers 仍运行，默认开启', (t) => {
   resetSettings()
   const harness = makeHarness({ services: [] })
 
-  apply(harness.ctx)
+  applyQuietly(t, harness.ctx)
 
   assertWrappersInstalled(harness)
   assert.deepEqual(harness.configFormGets, [])
@@ -317,12 +325,12 @@ test('两个设置服务都缺失：installWrappers 仍运行，默认开启', (
   assert.deepEqual(settingsSource.getSnapshot(), DEFAULT_SETTINGS)
 })
 
-test('两个服务都就绪：接管与卡片同时生效，写入走官方表单', async () => {
+test('两个服务都就绪：接管与卡片同时生效，写入走官方表单', async (t) => {
   resetSettings()
   const form = fakeConfigForm({ ...DEFAULT_SETTINGS, groupAutoExpand: false })
   const harness = makeHarness({ services: ['configForms', 'locale'], form })
 
-  apply(harness.ctx)
+  applyQuietly(t, harness.ctx)
 
   assert.deepEqual(harness.configFormGets, ['auto-expand'])
   assert.equal(harness.cardRegistrations.length, 1)

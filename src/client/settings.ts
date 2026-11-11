@@ -114,6 +114,64 @@ export const settingsSource: SnapshotStore<AutoExpandSettings> = createSnapshotS
 let attached: { form: ConfigFormLike; dispose: () => void } | undefined
 
 /**
+ * 单调递增的本地写入序号。
+ *
+ * 每次 `setAutoExpandSetting` 开始时取号；只有「最新一次本地写入」的失败
+ * 结算才有权从 form 快照对账。官方 queue 是串行的：更早的传输失败会在
+ * 更新的乐观投影之后才结算，无序号保护的 `syncFrom` 会用旧快照覆盖后者。
+ */
+let writeSeq = 0
+
+/**
+ * 从 form 的当前快照读取本插件设置（缺失字段回落默认值）。
+ * @param form - 官方 configForms 表单。
+ * @returns 规范化后的设置快照。
+ */
+function readSettings(form: ConfigFormLike): AutoExpandSettings {
+  const value = form.getSnapshot().value
+  return {
+    groupAutoExpand: value?.groupAutoExpand ?? DEFAULT_SETTINGS.groupAutoExpand,
+    reasoningAutoExpand: value?.reasoningAutoExpand ?? DEFAULT_SETTINGS.reasoningAutoExpand,
+    toolAutoExpand: value?.toolAutoExpand ?? DEFAULT_SETTINGS.toolAutoExpand,
+    reasoningCollapseTiming:
+      value?.reasoningCollapseTiming ?? DEFAULT_SETTINGS.reasoningCollapseTiming,
+    toolCollapseTiming: value?.toolCollapseTiming ?? DEFAULT_SETTINGS.toolCollapseTiming,
+    inspectButtonHideScope:
+      value?.inspectButtonHideScope ?? DEFAULT_SETTINGS.inspectButtonHideScope,
+    groupHeightUnlimited:
+      value?.groupHeightUnlimited ?? DEFAULT_SETTINGS.groupHeightUnlimited,
+    // 回到普通的 `??` 回落：百分比现在是纯数字（100 = 官方默认），
+    // 不再需要「区分用户清空与从未设置」那套特殊处理。
+    groupHeightPercent:
+      value?.groupHeightPercent ?? DEFAULT_SETTINGS.groupHeightPercent,
+    groupHeightHistory: value?.groupHeightHistory ?? DEFAULT_SETTINGS.groupHeightHistory,
+  }
+}
+
+/**
+ * 用 form 的**当前权威快照**对账 `settingsSource`。
+ *
+ * 只在设置值真正变化时替换快照，因此 form 的 `status`/`revision` 抖动
+ * 不会引起下游重渲染；Host 拒绝路径上官方 `recover` 已经通知过，这里的
+ * 等值比较让对账成为 no-op（不产生额外通知）。
+ * @param form - 官方 configForms 表单。
+ */
+function syncFrom(form: ConfigFormLike): void {
+  const next = readSettings(form)
+  const current = settingsSource.getSnapshot()
+  if (next.groupAutoExpand === current.groupAutoExpand
+    && next.reasoningAutoExpand === current.reasoningAutoExpand
+    && next.toolAutoExpand === current.toolAutoExpand
+    && next.reasoningCollapseTiming === current.reasoningCollapseTiming
+    && next.toolCollapseTiming === current.toolCollapseTiming
+    && next.inspectButtonHideScope === current.inspectButtonHideScope
+    && next.groupHeightUnlimited === current.groupHeightUnlimited
+    && next.groupHeightPercent === current.groupHeightPercent
+    && next.groupHeightHistory === current.groupHeightHistory) return
+  settingsSource.set(next)
+}
+
+/**
  * 订阅一个 `configForms` 表单，并在任一设置变化时更新 `settingsSource`。
  *
  * 只在**设置值真正变化**时替换快照，因此表单的 `status`/`revision`
@@ -124,45 +182,9 @@ let attached: { form: ConfigFormLike; dispose: () => void } | undefined
 export function attachSettingsForm(form: ConfigFormLike): () => void {
   attached?.dispose()
 
-  const read = (): AutoExpandSettings => {
-    const value = form.getSnapshot().value
-    return {
-      groupAutoExpand: value?.groupAutoExpand ?? DEFAULT_SETTINGS.groupAutoExpand,
-      reasoningAutoExpand: value?.reasoningAutoExpand ?? DEFAULT_SETTINGS.reasoningAutoExpand,
-      toolAutoExpand: value?.toolAutoExpand ?? DEFAULT_SETTINGS.toolAutoExpand,
-      reasoningCollapseTiming:
-        value?.reasoningCollapseTiming ?? DEFAULT_SETTINGS.reasoningCollapseTiming,
-      toolCollapseTiming: value?.toolCollapseTiming ?? DEFAULT_SETTINGS.toolCollapseTiming,
-      inspectButtonHideScope:
-        value?.inspectButtonHideScope ?? DEFAULT_SETTINGS.inspectButtonHideScope,
-      groupHeightUnlimited:
-        value?.groupHeightUnlimited ?? DEFAULT_SETTINGS.groupHeightUnlimited,
-      // 回到普通的 `??` 回落：百分比现在是纯数字（100 = 官方默认），
-      // 不再需要「区分用户清空与从未设置」那套特殊处理。
-      groupHeightPercent:
-        value?.groupHeightPercent ?? DEFAULT_SETTINGS.groupHeightPercent,
-      groupHeightHistory: value?.groupHeightHistory ?? DEFAULT_SETTINGS.groupHeightHistory,
-    }
-  }
-
-  const sync = (): void => {
-    const next = read()
-    const current = settingsSource.getSnapshot()
-    if (next.groupAutoExpand === current.groupAutoExpand
-      && next.reasoningAutoExpand === current.reasoningAutoExpand
-      && next.toolAutoExpand === current.toolAutoExpand
-      && next.reasoningCollapseTiming === current.reasoningCollapseTiming
-      && next.toolCollapseTiming === current.toolCollapseTiming
-      && next.inspectButtonHideScope === current.inspectButtonHideScope
-      && next.groupHeightUnlimited === current.groupHeightUnlimited
-      && next.groupHeightPercent === current.groupHeightPercent
-      && next.groupHeightHistory === current.groupHeightHistory) return
-    settingsSource.set(next)
-  }
-
   // 接管时立刻对齐一次：初始快照可能仍是默认值。
-  sync()
-  const unsubscribe = form.subscribe(sync)
+  syncFrom(form)
+  const unsubscribe = form.subscribe(() => syncFrom(form))
   const dispose = (): void => {
     unsubscribe()
     if (attached?.form === form) attached = undefined
@@ -222,9 +244,17 @@ export function installOptionalSettings(
 /**
  * 写入一个开关。
  *
- * 乐观：先更新本地快照，再写 Host。之后的对账（接受/拒绝/抛错）由官方
- * `ConfigForm` 的 recovery 与订阅完成，插件不再回滚第二次。具体规则见
- * `settings-write.ts`（那里是可单测的纯逻辑）。
+ * 乐观：先更新本地快照，再写 Host。Host 明确拒绝时官方 `recover` 会通知
+ * 对账；传输失败时官方**没有**对账者，因此本函数在写入未被接受后，从 form
+ * 的当前权威快照再对账一次。
+ *
+ * 为什么不是「回滚 previous 快照」：previous 是整份旧快照，会把别的字段已经
+ * 成功的写入一起抹掉；`syncFrom(form)` 读的是 form 的当前值，只让真正领先
+ * Host 的字段回到 Host 真值。
+ *
+ * 为什么要 `writeSeq` 守卫：官方 queue 串行，一次传输失败的结算可能晚于
+ * 更新的乐观投影；只有最新一次本地写入才有资格对账，过期失败必须放手，
+ * 否则会用旧快照覆盖更新的写入。
  * @param field - 字段名。
  * @param value - 新值。
  * @returns 写入是否被 Host 接受。
@@ -233,7 +263,11 @@ export async function setAutoExpandSetting<Field extends keyof AutoExpandSetting
   field: Field,
   value: AutoExpandSettings[Field],
 ): Promise<boolean> {
-  return writeOptimistic(settingsSource, attached?.form, field, value)
+  const form = attached?.form
+  const seq = ++writeSeq
+  const accepted = await writeOptimistic(settingsSource, form, field, value)
+  if (!accepted && form !== undefined && seq === writeSeq) syncFrom(form)
+  return accepted
 }
 
 /**

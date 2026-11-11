@@ -33,7 +33,7 @@ import type { ChatStoreState, ProcessActivity } from '@deepseek-ai/dsh-client-ui
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
 import { turnProcessOpen } from '../contract/chat-contract.ts'
 import { useAutoDisclosure } from '../auto-disclosure.ts'
-import { startedAnchorOfNode, stepOfNode } from '../collapse-timing.ts'
+import { latestStartedAnchorOf, latestStepOf } from '../collapse-timing.ts'
 import { useAutoExpandSettings } from '../settings.ts'
 import { groupHeight } from '../group-height.ts'
 import { GroupOpenContext, type GroupOpenState } from '../group-open-context.ts'
@@ -217,24 +217,19 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   // 同一批的三条工具会在执行前就分出胜负，只有序号最大的那条能展开
   // ——真机已复现「只有 C 展开」。
   //
+  // 为什么批次坐标必须从 `location` 恢复：工具进入 `result` 阶段后
+  // `data.root.step` 就消失（`ToolResultNode` 没有 `step` 字段）。`stepOfNode`
+  // 因此优先读 `node.location.step.step`，组级聚合（`latestStepOf`）随之
+  // **不会回退**——否则 step5 的成员会被误判成「最新一批」而永久展开。
+  // 这不靠任何历史 state：重挂载时从当前可证明的坐标重新派生，全部未知时
+  // 仍 fail-open（宁可保守展开，也不虚构过去的值）。
+  //
   // 两个选择器都返回原始值（number | undefined），React 按 `Object.is` 比较，
   // 不会像返回新对象那样每次渲染都判定为变化。
-  const latestStep = props.useChat((snapshot) => {
-    let latest: number | undefined
-    for (const member of members ?? []) {
-      const step = stepOfNode(snapshot.nodes.get(member.key))
-      if (step !== undefined && (latest === undefined || step > latest)) latest = step
-    }
-    return latest
-  })
-  const latestStartedAnchorSeq = props.useChat((snapshot) => {
-    let latest: number | undefined
-    for (const member of members ?? []) {
-      const started = startedAnchorOfNode(snapshot.nodes.get(member.key))
-      if (started !== undefined && (latest === undefined || started > latest)) latest = started
-    }
-    return latest
-  })
+  const latestStep = props.useChat((snapshot) =>
+    latestStepOf(members ?? [], key => snapshot.nodes.get(key)))
+  const latestStartedAnchorSeq = props.useChat((snapshot) =>
+    latestStartedAnchorOf(members ?? [], key => snapshot.nodes.get(key)))
   const groupOpenState = useMemo<GroupOpenState>(
     () => ({ open, auto: autoOpen, latestStep, latestStartedAnchorSeq }),
     [open, autoOpen, latestStep, latestStartedAnchorSeq],

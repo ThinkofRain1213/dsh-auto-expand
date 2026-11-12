@@ -12,18 +12,22 @@
  *  - `import css from './x.module.css'` → 消费者侧 TS2307；
  *  - `skipLibCheck: false` 时 `SlotMap` 的两处增强若类型不同 → TS2717。
  *
- * 本脚本因此跑**两个独立程序**（都由 `tests/type-consumer.spec.mjs` 断言）：
+ * 本脚本因此跑**三个独立程序**（都由 `tests/type-consumer.spec.mjs` 断言）：
  *
  *  1. `tsconfig.json` —— 干净消费者：只用包名导入 `dsh-auto-expand` 与
  *     `dsh-auto-expand/client`，`skipLibCheck: false`，**必须 exit 0**；
  *  2. `tsconfig.official.json` —— 官方声明兼容性：同时加载官方
  *     `ui-plugin-manager` 的真实声明与本仓库的 `SlotMap` 增强，**必须没有
- *     TS2717**，且**任何诊断都不得来自本仓库文件**。
+ *     TS2717**，且**任何诊断都不得来自本仓库文件**；
+ *  3. `tsconfig.declarations.json` —— 完整声明清单：`lib/types/**` 下每一个
+ *     `.d.ts` 都是根（两个公开入口之外的声明同样会被 `files: ["lib"]` 发布），
+ *     **本仓库诊断必须为零、TS2717 必须为零**。
  *
- * 第 2 个程序允许上游诊断：官方发布声明引用了大量未随包发布的
+ * 第 2、3 个程序允许上游诊断：官方发布声明引用了大量未随包发布的
  * devDependency（详见 `tests/fixtures/type-consumer/official-compat.ts`
  * 顶部注释）。把这些包装进 devDependencies 只会让「真实消费者仍然红」的
- * 假绿通过，因此这里只记录、不判失败。
+ * 假绿通过，因此这里只记录、不判失败；脚本同时断言这些包**没有**被重新装回
+ * `devDependencies`（{@link UPSTREAM_NOISE_DEV_DEPENDENCIES}）。
  *
  * 夹具留在仓库内是刻意的：TypeScript 的**包自引用**（self-name resolution）
  * 会让 `import 'dsh-auto-expand'` 命中仓库根 `package.json` 的
@@ -121,7 +125,10 @@ export function parseDiagnostics(output) {
 export function isOwnDiagnostic(diagnostic) {
   if (diagnostic.file === null) return true
   const absolute = resolve(ROOT, diagnostic.file)
-  const own = [join(ROOT, 'src'), join(ROOT, TYPES_ROOT)]
+  // 夹具（`tests/fixtures/type-consumer/**`）也是「本仓库文件」：把夹具里的
+  // 真实类型错误错分到上游，等于给坏掉的夹具发免死金牌。只有 `node_modules/**`
+  // 才是上游。
+  const own = [join(ROOT, 'src'), join(ROOT, TYPES_ROOT), CONSUMER_DIR]
   return own.some(directory => absolute === directory || absolute.startsWith(directory + sep))
 }
 
@@ -167,7 +174,52 @@ export function runOfficialCompat() {
 }
 
 /**
+ * 完整声明清单程序：`lib/types/**` 下每一个 `.d.ts`，`skipLibCheck:false`。
+ *
+ * 两个公开入口只覆盖 `exports` 暴露的子树；`files: ["lib"]` 会把整棵
+ * `lib/types/**` 原样发布，所以两个入口之外（`settings*.d.ts`、`flow/*.d.ts` …）
+ * 的声明同样必须自洽。这个程序把它们**全部**作为根加载：
+ *
+ *  - 本仓库文件的诊断必须为零；
+ *  - TS2717 必须为零；
+ *  - 上游（`node_modules/**`）诊断只记录。
+ * @returns {ReturnType<typeof runTsc>} 结果。
+ */
+export function runFullDeclarations() {
+  return runTsc('tsconfig.declarations.json')
+}
+
+/**
+ * 仅用于压住上游声明噪音、但不服务任何消费者/构建/兼容门禁的 devDependency。
+ *
+ * 官方 `ui-plugin-manager` 的声明引用了几个未随包发布的包。装进 devDependencies
+ * 能让 `skipLibCheck:false` 的兼容程序少几条 TS2307，但那只是把上游噪音请进
+ * 依赖清单：`pnpm typecheck` 有 `skipLibCheck:true`，真实消费者又只装
+ * `dependencies` + `peerDependencies`。它们必须保持移除状态。
+ */
+export const UPSTREAM_NOISE_DEV_DEPENDENCIES = [
+  '@deepseek-ai/dsh-api-remotes',
+  '@deepseek-ai/dsh-client-ui-layout',
+  '@deepseek-ai/dsh-client-ui-settings',
+]
+
+/**
+ * 上述包里仍然出现在 `devDependencies` 的部分。
+ * @param {string} [root] - 项目根（测试可指向受控夹具）。
+ * @returns {string[]} 仍然存在的包名（按声明顺序）。
+ */
+export function upstreamNoiseDevDependencies(root = ROOT) {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const devDependencies = manifest.devDependencies ?? {}
+  return UPSTREAM_NOISE_DEV_DEPENDENCIES.filter(name => devDependencies[name] !== undefined)
+}
+
+/**
  * 递归列出 `lib/types` 下所有 `.d.ts`。
+ *
+ * 读取失败**向上抛**：`catch { return }` 会把「构建没跑 / 目录被删」退化成
+ * 空数组，调用方看到的是「没有声明产物」而不是「读取失败」，断言可能静默
+ * 通过（或给出误导性的空清单）。
  * @param {string} [root] - 项目根。
  * @returns {string[]} 仓库相对、正斜杠、按字典序。
  */
@@ -182,8 +234,9 @@ export function declarationFiles(root = ROOT) {
     let entries
     try {
       entries = readdirSync(directory, { withFileTypes: true })
-    } catch {
-      return
+    } catch (error) {
+      throw new Error(`无法读取声明目录 ${toPosix(relative(root, directory)) || directory}：${error.message}`,
+        { cause: error })
     }
     for (const entry of entries) {
       const absolute = join(directory, entry.name)
@@ -384,7 +437,23 @@ if (isMain()) {
   const dangling = danglingRelativeImports()
   console.log(`悬空相对导入：${dangling.length === 0 ? '无' : dangling.map(item => `${item.from} -> ${item.specifier}`).join(', ')}`)
 
+  // 完整声明清单：两个公开入口之外的所有 .d.ts 同样会被 files:["lib"] 发布。
+  const full = runFullDeclarations()
+  const fullConflicts = full.diagnostics.filter(diagnostic => diagnostic.code === 'TS2717')
+  const fullFiles = declarationFiles()
+  console.log(`完整声明清单（${fullFiles.length} 个 .d.ts）：TS2717 ${fullConflicts.length} 个，`
+    + `本仓库诊断 ${full.own.length} 个，上游诊断 ${full.upstream.length} 个（上游缺陷只记录）`)
+  for (const diagnostic of full.own) {
+    console.log(`  ${diagnostic.file}(${diagnostic.line},${diagnostic.column}): ${diagnostic.code} ${diagnostic.message}`)
+  }
+
+  // 上游声明噪音包必须保持移除：把它们装回来只是让「真实消费者仍然红」的
+  // 假绿通过，并且会污染依赖清单。
+  const noise = upstreamNoiseDevDependencies()
+  console.log(`上游声明噪音包仍在 devDependencies：${noise.length === 0 ? '无' : noise.join(', ')}`)
+
   const failed = clean.code !== 0 || conflicts.length > 0 || official.own.length > 0
     || missing.length > 0 || dangling.length > 0
+    || full.own.length > 0 || fullConflicts.length > 0 || noise.length > 0
   process.exit(failed ? 1 : 0)
 }

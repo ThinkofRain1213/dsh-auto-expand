@@ -22,13 +22,18 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import ts from 'typescript'
 import {
+  CONSUMER_DIR,
   DECLARATION_ENTRIES,
   ROOT,
   danglingRelativeImports,
   declarationFiles,
+  externalSpecifiersOf,
+  isOwnDiagnostic,
   runCleanConsumer,
+  runFullDeclarations,
   runOfficialCompat,
   undeclaredTypeDependencies,
+  upstreamNoiseDevDependencies,
 } from '../scripts/check-type-consumer.mjs'
 
 /** 根清单。 */
@@ -104,6 +109,15 @@ test('官方声明合并不得产生 TS2717（真实类型而不是空镜像）'
     'SlotMap 的两处 plugins.bundle.config 声明类型必须相同：空接口镜像会报 TS2717')
   assert.deepEqual(result.own, [],
     `本仓库文件不得在官方声明程序里产生任何诊断：\n${result.output}`)
+  // 上游诊断只记录、不判失败，但它们必须真的都在 `node_modules/**`：
+  // 夹具（tests/fixtures/type-consumer/**）一旦被错分到上游，夹具里的真实
+  // 类型错误就会静默消失。这里逐条钉死归属。
+  for (const diagnostic of result.upstream) {
+    assert.match(diagnostic.file ?? '', /node_modules/,
+      `上游诊断必须位于 node_modules（夹具/本仓库文件不得被算作上游）：\n${result.output}`)
+  }
+  assert.equal(result.own.length + result.upstream.length, result.diagnostics.length,
+    '每条诊断都必须被明确归类为本仓库或上游')
 })
 
 test('slot-declarations.ts 从官方包导入 PluginConfigViewProps，不再本地镜像', () => {
@@ -159,4 +173,97 @@ test('lib/types 下每个 .d.ts 都由构建生成（无遗留手写声明）', 
   // 声明产物不应包含 sourcemap（会额外产生大量入库文件）。
   assert.ok(!files.some(file => file.endsWith('.d.ts.map')),
     '不生成 declarationMap：产物只需 .d.ts')
+})
+
+// ── 依赖收缩：仅用于压住上游声明噪音的三个包 ──────────────────────────
+//
+// 这三个包曾经为了让官方 `ui-plugin-manager` 的声明图「看起来能解析」而装进
+// devDependencies。它们不是本仓库任何声明、构建或门禁的真实依赖：
+//
+//  - `pnpm typecheck` 的 `skipLibCheck: true` 本来就会跳过 `.d.ts` 里的
+//    TS2307，装上它们是把上游噪音「请进」依赖清单；
+//  - 真实消费者只装 `dependencies` + `peerDependencies`，devDependencies
+//    根本不跟随，所以它们不改善任何发布保证。
+//
+// 因此这里同时钉死三件事：package.json 不再声明、锁文件 importer 不再解析、
+// 夹具与门禁不再引用。移除后干净消费者必须仍为 0 诊断、官方兼容程序必须仍为
+// 0 本仓库诊断 / 0 TS2717 —— 否则「移除」只是把真实门禁弄红。
+
+test('三个上游声明噪音包不得作为 devDependency 存在', () => {
+  assert.deepEqual(upstreamNoiseDevDependencies(), [],
+    '这些包只为压掉上游声明噪音而存在，不服务任何消费者/构建/兼容门禁')
+  for (const name of ['@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-ui-settings']) {
+    assert.equal(manifest.devDependencies?.[name], undefined,
+      `${name} 不得出现在 devDependencies`)
+  }
+})
+
+test('三个上游声明噪音包没有留在 pnpm-lock 的 importer 里', () => {
+  const lock = read('pnpm-lock.yaml')
+  for (const name of ['@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-ui-settings']) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // importer 的键固定缩进 6 空格（`importers:\n  .:\n    devDependencies:` 之下）。
+    // 只匹配**直接声明**；作为其它包的传递解析结果（`packages:` 段）允许保留。
+    assert.doesNotMatch(lock, new RegExp(`^ {6}'?${escaped}'?:$`, 'm'),
+      `${name} 不得作为直接 devDependency 留在锁文件 importer 里`)
+  }
+})
+
+test('夹具与门禁不再引用这三个包（移除不是靠别处兜底）', () => {
+  const sources = [
+    read('tests/fixtures/type-consumer/index.ts'),
+    read('tests/fixtures/type-consumer/official-compat.ts'),
+    read('tests/fixtures/type-consumer/tsconfig.json'),
+    read('tests/fixtures/type-consumer/tsconfig.official.json'),
+    read('tests/fixtures/type-consumer/tsconfig.declarations.json'),
+  ]
+  const forbidden = new Set(['@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-ui-settings'])
+  for (const source of sources) {
+    for (const specifier of externalSpecifiersOf(source)) {
+      assert.ok(!forbidden.has(specifier),
+        `夹具不得 import ${specifier}：那是上游声明噪音，不是本插件的公开类型面`)
+    }
+  }
+})
+
+// ── 完整声明清单（49 个 .d.ts，而不是两个入口）───────────────────────
+
+test('完整声明清单程序：49 个 .d.ts 零本仓库诊断、零 TS2717', () => {
+  const files = declarationFiles()
+  // 两个公开入口之外，`lib/types/**` 里的每个声明都会被 `files: ["lib"]`
+  // 原样发布。只编译两个入口会让「发布出去的其它声明坏了」无人发现。
+  assert.equal(files.length, 49,
+    `lib/types 的声明清单数量变化：实际 ${files.length} 个。新增/删除声明时请同步本断言`)
+  const result = runFullDeclarations()
+  assert.deepEqual(result.own, [],
+    `完整声明清单里不得有任何本仓库文件的诊断：\n${result.output}`)
+  const conflicts = result.diagnostics.filter(diagnostic => diagnostic.code === 'TS2717')
+  assert.deepEqual(conflicts, [],
+    `完整声明清单不得产生 TS2717（SlotMap 增强回归）：\n${result.output}`)
+  for (const diagnostic of result.upstream) {
+    assert.match(diagnostic.file ?? '', /node_modules/,
+      `完整声明清单的上游诊断必须位于 node_modules：\n${result.output}`)
+  }
+})
+
+// ── 显式失败：不可读的声明目录不能退化成「空清单」───────────────────
+
+test('declarationFiles 在声明目录缺失时显式失败', () => {
+  // 曾经 `catch { return }` 把「目录不存在」变成空数组：调用方看到的是
+  // 「没有声明产物」而不是「构建没跑」，断言于是可能静默通过。
+  assert.throws(() => declarationFiles(CONSUMER_DIR),
+    /lib[\\/]types/,
+    '声明目录不可读时必须抛出带路径的错误，而不是返回空清单')
+})
+
+test('夹具里的诊断归类为本仓库（own），只有 node_modules 算上游', () => {
+  assert.equal(isOwnDiagnostic({ file: 'tests/fixtures/type-consumer/index.ts' }), true,
+    '夹具里的类型错误必须算本仓库：否则坏掉的夹具会被当成可忽略的上游噪音')
+  assert.equal(isOwnDiagnostic({ file: 'lib/types/index.d.ts' }), true)
+  assert.equal(isOwnDiagnostic({ file: 'src/client/index.ts' }), true)
+  assert.equal(isOwnDiagnostic({ file: 'node_modules/@deepseek-ai/x/index.d.ts' }), false)
+  assert.equal(isOwnDiagnostic({ file: null }), true, '无法定位的诊断必须 fail closed')
 })

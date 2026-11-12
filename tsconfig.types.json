@@ -16,9 +16,14 @@
     "declarationDir": "lib/types",
     // 不生成 .d.ts.map：产物只需 .d.ts，额外文件会让入库清单膨胀。
     "declarationMap": false,
-    // 消费者侧不应看到 .ts/.tsx 扩展名（TS5097）。当前 TypeScript 在声明
-    // 产物里不会重写扩展名（源码里的 `.ts` 说明符在 .d.ts 里仍是解析得到的），
-    // 但官方推荐打开它；未来若行为变化，产物同样正确。
+    // brief 指定的必需项。注意**不要**把它当成「声明产物里不会出现 .ts/.tsx
+    // 扩展名」的保证：该选项改写的是相对导入的扩展名（主要是 JS 产物），
+    // `tsc` 产出的 `.d.ts` 里仍可能保留 `.ts`/`.tsx` 说明符（本仓库实测：
+    // `settings.d.ts -> ./contract/client-services.d.ts`、
+    // `AutoNodeSeat.d.ts -> ./AutoNodeSeat.tsx` …）。TypeScript 在声明文件
+    // 解析时会把它们落到对应的 `.d.ts`，因此发布出去的声明仍然自洽；这一点
+    // 由 `tests/fixtures/type-consumer/tsconfig.declarations.json` 在
+    // `skipLibCheck:false` 下逐个文件证明，而不是靠本选项「剥掉所有扩展名」。
     "rewriteRelativeImportExtensions": true
   }
 }

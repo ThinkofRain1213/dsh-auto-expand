@@ -8,7 +8,7 @@
  * 把每一处字符串契约固化在这里：改名字时测试会立刻指出还有哪些地方没跟上。
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
@@ -20,6 +20,29 @@ import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
  */
 function read(relativePath) {
   return readFileSync(join(PROJECT_ROOT, relativePath), 'utf8')
+}
+
+/**
+ * 递归列出目录下的 TypeScript 源文件（仓库相对、正斜杠路径）。
+ * @param relativeDir - 相对项目根的目录。
+ * @returns 源文件路径列表。
+ */
+function sourceFiles(relativeDir) {
+  return readdirSync(join(PROJECT_ROOT, relativeDir), { recursive: true })
+    .map(entry => `${relativeDir}/${String(entry)}`.split('\\').join('/'))
+    .filter(path => path.endsWith('.ts') || path.endsWith('.tsx'))
+}
+
+/**
+ * 剥掉注释，只留可执行代码。
+ *
+ * 「有没有直接调用」必须看代码：注释里解释「不要直接调用」是正常的，
+ * 但不能反过来让注释豁免一次真实调用。
+ * @param source - 源码文本。
+ * @returns 去掉块注释与行注释的文本。
+ */
+function withoutComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
 }
 
 /**
@@ -127,29 +150,59 @@ test('Host schema 字段名 === Client 字段名', () => {
     '两边的字段名必须逐字一致：client 按字段名写 Host 设置文档，写错时写入会被静默忽略')
 })
 
-test('设置卡片的每个写入口都用字段常量，不用裸字面量', () => {
+test('设置卡片的每个写入口都用字段常量，九个写入口按行序钉住', () => {
   // 真正决定「写到 Host 哪个键」的是写入口的实参，而不是常量声明处。
   // 只守住声明处时，写入口写错一个字仍然静默失败：
   // 设置页能拨、Host 收到一个不认识的键、值不生效、控制台无报错。
   //
   // Task 9 把卡片里的写入集中到 `applySetting(field, value)`（它 await 结果
-  // 并显示可访问错误），因此这里守两层：
+  // 并显示可访问错误），因此这里守三层：
   //  1. 卡片里每个 `applySetting(...)` 的实参必须是 `XXX_FIELD` 常量；
-  //  2. `applySetting` 内部必须把字段名原样转给 `setAutoExpandSetting` ——
+  //  2. 九个写入口**按行序逐字钉住** —— 多一个、少一个、换一个都说明有人
+  //     绕过了集中写入；
+  //  3. `applySetting` 内部必须把字段名原样转给 `setAutoExpandSetting` ——
   //     否则「常量 → 实际写入」的链路可以再被一个字面量截断。
   const card = read('src/client/settings-card.tsx')
   const calls = [...card.matchAll(/applySetting\(\s*([A-Z_]+|'[^']*')/g)]
     .map(match => match[1])
-  assert.ok(calls.length > 0, '没有找到任何 applySetting 调用，检查提取正则')
   const literals = calls.filter(arg => arg.startsWith('\''))
   assert.deepEqual(literals, [],
     `写入口必须用字段常量而不是裸字面量，发现：${literals.join(', ')}`)
-  // 且每个参数都必须是形如 `XXX_FIELD` 的常量引用。
-  for (const arg of calls) {
-    assert.match(arg, /^[A-Z][A-Z_]*_FIELD$/, `写入口参数不像字段常量：${arg}`)
-  }
+  assert.deepEqual(calls, [
+    'GROUP_AUTO_EXPAND_FIELD',
+    'REASONING_AUTO_EXPAND_FIELD',
+    'REASONING_COLLAPSE_TIMING_FIELD',
+    'TOOL_AUTO_EXPAND_FIELD',
+    'TOOL_COLLAPSE_TIMING_FIELD',
+    'INSPECT_BUTTON_HIDE_SCOPE_FIELD',
+    'GROUP_HEIGHT_UNLIMITED_FIELD',
+    'GROUP_HEIGHT_PERCENT_FIELD',
+    'GROUP_HEIGHT_HISTORY_FIELD',
+  ], '九个写入口必须按行序逐字一致；新增/删除/换序都必须同步本契约')
   assert.match(card, /setAutoExpandSetting\(\s*field\s*,\s*value\s*\)/,
     'applySetting 必须把字段名原样转给 setAutoExpandSetting')
+})
+
+test('除 applySetting 外，客户端不得有第二个直接写入点', () => {
+  // 直接调用会绕过 await 与可访问错误提示：Host 拒绝时静默停在乐观值。
+  const offenders = sourceFiles('src/client')
+    .filter(path => !path.endsWith('/settings.ts') && !path.endsWith('/settings-card.tsx'))
+    .filter(path => /\bsetAutoExpandSetting\s*\(/.test(withoutComments(read(path))))
+  assert.deepEqual(offenders, [],
+    '设置写入必须统一走设置卡的 applySetting；这些文件绕过了它')
+
+  // 定义处与唯一调用处各一个。
+  // 定义可能带泛型实参（`setAutoExpandSetting<Field …>(`），调用则不带。
+  const DEFINITION = /\bsetAutoExpandSetting\s*(?:<[^>]*>)?\s*\(/g
+  assert.equal(
+    [...withoutComments(clientSettings).matchAll(DEFINITION)].length, 1,
+    'settings.ts 只应有函数定义本身',
+  )
+  assert.equal(
+    [...withoutComments(read('src/client/settings-card.tsx'))
+      .matchAll(/\bsetAutoExpandSetting\s*\(/g)].length, 1,
+    '设置卡只应在 applySetting 内调用一次',
+  )
 })
 
 test('两端都默认开启（默认值必须一致）', () => {
@@ -297,9 +350,10 @@ test('客户端快照接管时把隐藏范围读进设置', () => {
   assert.match(source,
     /inspectButtonHideScope:\s*\n?\s*value\?\.inspectButtonHideScope\s*\?\?\s*DEFAULT_SETTINGS\.inspectButtonHideScope/,
     'attachSettingsForm 的 read() 必须读取 inspectButtonHideScope')
-  assert.match(source,
-    /&&\s*next\.inspectButtonHideScope\s*===\s*current\.inspectButtonHideScope/,
-    'sync() 的比较必须包含 inspectButtonHideScope，否则该字段变化不会通知订阅者')
+  const keys = /const SETTINGS_KEYS = \[([\s\S]*?)\] as const/.exec(source)
+  assert.ok(keys !== null, 'sync 必须用共享字段键清单做浅比较')
+  assert.match(keys[1], /'inspectButtonHideScope'/,
+    'sync 的共享键清单必须包含 inspectButtonHideScope，否则该字段变化不会通知订阅者')
 })
 
 test('「运行中隐藏」的判据必须与工具行的展开判据同源', () => {
@@ -391,4 +445,128 @@ test('group body 必须关闭浏览器滚动锚定（否则自动滚动会偶发
   assert.match(bodyBlock[1], /overflow-anchor:\s*none/,
     '.body 必须声明 overflow-anchor: none。删掉它会让自动滚动在大段思考'
     + '展开时偶发失效，且只在真机上偶发、单测与类型检查都不会报错。')
+})
+
+// ── 高度数值与设置契约（Task 10）──────────────────────────────────────
+
+test('共享数值判据只有一份，Host schema 用 transform 而不是不存在的 refine', () => {
+  // schemastery 没有 `.refine()`：写了会直接 TypeError，整个 Host 半边加载失败。
+  // 非有限值只能靠 `z.transform(..., (value, options) => { throw new z.ValidationError(...) })`。
+  // 注释里会解释「为什么不用 refine」，断言前先剥掉注释。
+  const host = withoutComments(hostSource)
+  assert.match(host, /z\.transform\(/,
+    'Host 的高度百分比字段必须用 z.transform 校验')
+  assert.match(host, /new z\.ValidationError\(/,
+    'transform 回调必须抛 z.ValidationError（否则错误类型不受官方表单识别）')
+  assert.doesNotMatch(host, /\.refine\(/,
+    'schemastery 没有 refine；这里不是风格问题，是运行时会 TypeError')
+  assert.match(host,
+    /import \{ isValidGroupHeightPercent \} from '\.\/shared\/group-height-validation\.ts'/,
+    'Host schema 必须消费共享判据，而不是再写一份有限值判断')
+})
+
+test('三高度默认值 Host ↔ Client 一致', () => {
+  // 三处默认值分属两个 bundle，没有类型系统能串起来；写错时用户会看到
+  // 「Host 说 100、客户端从 0 起步」这种只在运行时才暴露的漂移。
+  const hostPercent = capture(hostSource,
+    /DEFAULT_GROUP_HEIGHT_PERCENT[^=]*=\s*(\d+)/, 'Host 高度默认值')
+  const clientPercent = capture(read('src/client/group-height.ts'),
+    /DEFAULT_GROUP_HEIGHT_PERCENT[^=]*=\s*(\d+)/, 'Client 高度默认值')
+  assert.equal(hostPercent, clientPercent, '高度百分比的默认值两端必须一致')
+  assert.equal(hostPercent, '100', '100 = 官方原公式，逐像素相同')
+
+  const hostUnlimited = capture(hostSource,
+    /GROUP_HEIGHT_UNLIMITED_FIELD\]:\s*z\.boolean\(\)\.default\((true|false)\)/,
+    'Host「不限制高度」默认值')
+  const hostHistory = capture(hostSource,
+    /GROUP_HEIGHT_HISTORY_FIELD\]:\s*z\.boolean\(\)\.default\((true|false)\)/,
+    'Host「历史轮次」默认值')
+  const clientUnlimited = capture(clientSettings,
+    /groupHeightUnlimited:\s*(true|false)/, 'Client「不限制高度」默认值')
+  const clientHistory = capture(clientSettings,
+    /groupHeightHistory:\s*(true|false)/, 'Client「历史轮次」默认值')
+  assert.equal(clientUnlimited, hostUnlimited, '「不限制高度」默认值不一致')
+  assert.equal(clientHistory, hostHistory, '「历史轮次」默认值不一致')
+  assert.equal(hostUnlimited, 'false', '默认必须是不限制高度关闭')
+  assert.equal(hostHistory, 'false', '默认必须不延伸到历史轮次')
+})
+
+test('zh / en 全量 key 一致，en 用 satisfies 把漂移变成编译期错误', async () => {
+  const { zh, en, SETTINGS_NS } = await import('../src/client/locales.ts')
+  assert.equal(SETTINGS_NS, 'autoExpand')
+  // 缺 key 时 `t()` 会回落成 key 本身，界面出现 `heightPercentTooLarge`
+  // 这样的英文键名——不报错，只是文案坏掉。
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort(),
+    'en 与 zh 的 key 集合必须完全一致（多一个、少一个都不行）')
+  for (const key of Object.keys(zh)) {
+    assert.equal(typeof zh[key], 'string', `zh.${key} 必须是字符串`)
+    assert.ok(zh[key].length > 0, `zh.${key} 不能为空`)
+    assert.equal(typeof en[key], 'string', `en.${key} 必须是字符串`)
+    assert.ok(en[key].length > 0, `en.${key} 不能为空`)
+  }
+  // 编译期防火墙：`en` 少写/多写 key 时 `pnpm typecheck` 直接失败。
+  assert.match(clientLocales, /as const satisfies Record<SettingsKey, string>/,
+    'en 必须以 `as const satisfies Record<SettingsKey, string>` 声明')
+})
+
+test('settings.sync 的共享字段键清单按顺序覆盖九个字段', () => {
+  // 等值链写成 `a === b && c === d && …` 时，新增字段忘记扩展就会静默失去
+  // 通知（UI 能改、渲染层不跟随）。共享键清单把「比较哪些字段」集中到一处。
+  const block = /const SETTINGS_KEYS = \[([\s\S]*?)\] as const satisfies readonly \(keyof AutoExpandSettings\)\[\]/
+    .exec(clientSettings)
+  assert.ok(block !== null, '必须声明带 satisfies 的 SETTINGS_KEYS 清单')
+  const keys = [...block[1].matchAll(/'([^']+)'/g)].map(match => match[1])
+  assert.deepEqual(keys, [
+    'groupAutoExpand',
+    'reasoningAutoExpand',
+    'toolAutoExpand',
+    'reasoningCollapseTiming',
+    'toolCollapseTiming',
+    'inspectButtonHideScope',
+    'groupHeightUnlimited',
+    'groupHeightPercent',
+    'groupHeightHistory',
+  ], '浅比较必须覆盖全部九个设置字段（顺序即 Host 文档字段顺序）')
+  assert.match(clientSettings, /SETTINGS_KEYS\.every\(/,
+    'sync 必须用共享键清单做 every 比较，而不是手写等值链')
+})
+
+test('configForms 使用真实设置泛型，且不再有双重断言与死契约', () => {
+  const contract = read('src/client/contract/client-services.d.ts')
+  assert.match(contract, /export interface ConfigForm<T> \{/,
+    'ConfigForm 必须是泛型（get<T> 的返回类型）')
+  assert.match(contract, /readonly value\?: Partial<T> \| undefined/,
+    'Host 设置文档可能是部分字段，快照的 value 必须声明为 Partial<T>')
+  assert.match(contract, /get<T>\(entryId: string\): ConfigForm<T>/,
+    'configForms.get 必须用真实泛型，而不是 Record<string, boolean>')
+  assert.match(contract, /inject<Name extends keyof AutoExpandServices>\(/,
+    'inject 必须声明「依赖名 → 服务」的泛型，回调作用域才能自动收窄')
+  assert.doesNotMatch(contract, /AutoExpandSettingsContext/,
+    '死的 AutoExpandSettingsContext 契约必须删除（它已没有任何消费方）')
+  assert.doesNotMatch(withoutComments(clientSettings), /as unknown as/,
+    '不得再用双重断言把注入作用域收窄成 configForms/locale')
+  assert.doesNotMatch(clientSettings, /export interface ConfigFormSnapshot/,
+    '不得在 settings.ts 里复制一份 ConfigForm 结构契约')
+  assert.match(clientSettings,
+    /configForms\.get<AutoExpandSettings>\(AUTO_EXPAND_NAMESPACE\)/,
+    'configForms.get 必须传真实设置类型（AutoExpandSettings）')
+  assert.match(clientSettings, /ctx\.inject\(\['configForms'\], \(scope\) =>/,
+    'configForms 注入必须由泛型推导作用域')
+  assert.match(clientSettings, /ctx\.inject\(\['locale'\], \(scope\) =>/,
+    'locale 注入必须由泛型推导作用域')
+})
+
+test('Host apply 只在 settings 就绪后注册策略（无 get 竞态、无缺服务禁用）', () => {
+  // 注释里会解释「为什么不用 ctx.get('settings')」，断言前先剥掉注释。
+  const code = hostSource
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '')
+  assert.match(code, /host\.inject\(\['settings'\]/,
+    'Host 必须用 inject 声明可选依赖：get 在 apply 时刻读取，晚到就永久错过')
+  assert.doesNotMatch(code, /\.get\(\s*['"]settings['"]\s*\)/,
+    '不得改回 ctx.get(settings) 判空（晚到竞态）')
+  assert.doesNotMatch(code, /ready\s*[:=]\s*false/,
+    '缺设置服务不得禁用插件（用户裁决）')
+  assert.match(code, /configure\(\{ auto: false \}, host\.fiber\)/,
+    '策略必须归属本插件 fiber，否则清理时无法注销')
 })

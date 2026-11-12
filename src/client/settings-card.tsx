@@ -55,6 +55,9 @@ import {
   setAutoExpandSetting, useAutoExpandSettings, type AutoExpandSettings,
 } from './settings.ts'
 import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
+import {
+  MAX_GROUP_HEIGHT_PERCENT, isValidGroupHeightPercent,
+} from '../shared/group-height-validation.ts'
 import { deriveSettingsCardState, type SelectRowState } from './settings-card-state.ts'
 import { COLLAPSE_TIMINGS, type CollapseTiming } from './collapse-timing.ts'
 import { INSPECT_BUTTON_HIDE_SCOPES, type InspectButtonHideScope } from './inspect-button-scope.ts'
@@ -90,21 +93,23 @@ const SCOPE_LABEL_KEYS: Record<InspectButtonHideScope, SettingsKey> = {
 const WARN_BELOW_PERCENT = 10
 
 /**
- * 判断一段草稿是否是「非法数字」（非数字 / 负数 / 非有限值）。
+ * 判断一段草稿是否是「非法数字」。
  *
- * 判据与 `NumberRow` 的 `commit` **逐字一致**，单独提出来是因为它还要回答
- * 另一个问题：「失焦后能不能用快照里的旧值重同步草稿？」
+ * 合法性**只有一份判据**（`shared/group-height-validation.ts`）：非负、有限、
+ * 且派生乘法（`* 4`）仍有限。这里不复制 `!Number.isFinite(num) || num < 0`，
+ * 因为那份副本会漏掉「1e308 是有限数但乘以 4 溢出」——那正是生成
+ * `min(Infinitypx, …)` 无效声明的输入。
  *
- * 答案是不能——非法草稿是用户尚未修正的输入，静默换回旧值会让用户以为输入
- * 被吞掉，红字也会一起消失。修正成合法值后，重同步自然恢复。
+ * 单独提出来是因为它还要回答另一个问题：「失焦后能不能用快照里的旧值重同步
+ * 草稿？」答案是不能——非法草稿是用户尚未修正的输入，静默换回旧值会让用户
+ * 以为输入被吞掉，红字也会一起消失。修正成合法值后，重同步自然恢复。
  * @param draft - 输入框里的原始文本。
  * @returns 草稿非法时为真。
  */
 function isInvalidDraft(draft: string): boolean {
   const trimmed = draft.trim()
   if (trimmed === '') return false
-  const num = Number(trimmed)
-  return !Number.isFinite(num) || num < 0
+  return !isValidGroupHeightPercent(Number(trimmed))
 }
 
 /**
@@ -251,7 +256,7 @@ function SelectRow<T extends string>({ title, description, value, options, onCha
  */
 function NumberRow({
   title, description, value, onCommit, locked, warning,
-  notNumberLabel, negativeLabel, fieldId, overriddenLabel, resetLabel,
+  notNumberLabel, negativeLabel, tooLargeLabel, fieldId, overriddenLabel, resetLabel,
 }: {
   readonly title: string
   readonly description: string
@@ -266,6 +271,8 @@ function NumberRow({
   readonly notNumberLabel: string
   /** 「负数」的错误文案。 */
   readonly negativeLabel: string
+  /** 「过大」的错误文案（有限，但派生乘法会溢出）。 */
+  readonly tooLargeLabel: string
   /** 官方字段要求稳定 id，用于 label 与控件的关联。 */
   readonly fieldId: string
   /** 「已覆盖」徽章的文案。 */
@@ -285,25 +292,28 @@ function NumberRow({
   /**
    * 解析草稿。
    *
-   * 判据与官方 `settingsNumberField().parse` 一致，只多一条「非负」：
+   * 「合法」只有共享判据一份（见 `isInvalidDraft`）；这里额外把它拆成三类
+   * 以便给出**具体**原因：
    *
-   * | 官方 | 这里 |
-   * |---|---|
-   * | 空 → `clear` | 空 → 恢复默认 100 |
-   * | `Number.isFinite` → 可写 | 同 |
-   * | 否则非法 | 同上，**外加 `n < 0` 也非法** |
+   * | 输入 | 原因 | 文案 |
+   * |---|---|---|
+   * | 空 | 恢复默认 100 | — |
+   * | `abc` / `NaN` / `Infinity` | 不是有限数 | `heightPercentNotNumber` |
+   * | `-5` | 负数 | `heightPercentNegative` |
+   * | `1e308` | 有限但派生乘法溢出 | `heightPercentTooLarge` |
    *
-   * 多这一条是因为官方有 `SettingsForm` 的「保存失败」反馈兜底（Host 拒绝时
-   * 显示 `saveFailed`），而本卡片是**立即生效**、没有那个点 —— 若不在这里拦，
-   * 负数会被 Host 的 `min(0)` 拒绝然后**静默回滚**，用户看到输入无效却无提示。
+   * 最后一行是这次补的：`1e308` 是有限数，旧判据放行后会生成
+   * `min(Infinitypx, …)` —— 浏览器静默忽略整条声明，用户看到「输入没反应」。
    */
   const trimmed = draft.trim()
   const num = trimmed === '' ? null : Number(trimmed)
-  const isNotNumber = trimmed !== '' && !Number.isFinite(num)
   const isNegative = Number.isFinite(num) && (num as number) < 0
-  const invalid = isNotNumber || isNegative
-  /** 非法时给出的具体原因（负数与「不是数字」要分开说）。 */
-  const invalidLabel = isNegative ? negativeLabel : notNumberLabel
+  const isTooLarge = Number.isFinite(num) && (num as number) > MAX_GROUP_HEIGHT_PERCENT
+  const invalid = trimmed !== '' && !isValidGroupHeightPercent(num as number)
+  /** 非法时给出的具体原因（负数 / 过大 / 不是数字要分开说）。 */
+  const invalidLabel = isNegative
+    ? negativeLabel
+    : isTooLarge ? tooLargeLabel : notNumberLabel
   /** 合法的数值；非法的草稿不参与「过小」判定。 */
   const validNum = invalid ? null : num
   const tooSmall = locked === undefined && validNum !== null && validNum < WARN_BELOW_PERCENT
@@ -623,6 +633,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
           warning={t('heightPercentTooSmall' as SettingsKey)}
           notNumberLabel={t('heightPercentNotNumber' as SettingsKey)}
           negativeLabel={t('heightPercentNegative' as SettingsKey)}
+          tooLargeLabel={t('heightPercentTooLarge' as SettingsKey)}
           overriddenLabel={t('heightOverridden' as SettingsKey)}
           resetLabel={t('heightReset' as SettingsKey)}
           onCommit={next => { void applySetting(GROUP_HEIGHT_PERCENT_FIELD, next) }}

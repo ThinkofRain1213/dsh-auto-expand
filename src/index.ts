@@ -16,6 +16,7 @@
  */
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { isValidGroupHeightPercent } from './shared/group-height-validation.ts'
 
 /** 浏览器读取本插件设置时使用的命名空间（= 本 Loader entry id）。 */
 export const AUTO_EXPAND_NAMESPACE = 'auto-expand'
@@ -151,13 +152,33 @@ export const Config = z.object({
   [INSPECT_BUTTON_HIDE_SCOPE_FIELD]: z.union([...INSPECT_BUTTON_HIDE_SCOPES])
     .default(DEFAULT_INSPECT_BUTTON_HIDE_SCOPE).volatile(),
   [GROUP_HEIGHT_UNLIMITED_FIELD]: z.boolean().default(false).volatile(),
-  // 百分比接受**小数**（`2.5` → `min(10px, 1.25vh)`，是合法 CSS），
-  // 但拒绝负数：负数会生成 `min(-10px, -1.25vh)`，那是**无效声明**，
-  // 浏览器静默忽略整条规则，表现为「设了值却没反应」。
+  // 百分比接受**小数**（`2.5` → `min(10px, 1.25vh)`，是合法 CSS），但拒绝
+  // 非有限值、负数与派生乘法会溢出的值：它们会生成 `min(NaNpx, …)` /
+  // `min(Infinitypx, …)` 这类**无效声明**，浏览器静默忽略整条规则，表现为
+  // 「设了值却没反应」。
   //
-  // 实测本仓库的 schemastery：`z.natural()` 拒绝 2.5，`z.number().min(0)`
-  // 接受 2.5 而拒绝 -1 —— 后者正是这里要的。
-  [GROUP_HEIGHT_PERCENT_FIELD]: z.number().min(0).default(DEFAULT_GROUP_HEIGHT_PERCENT).volatile(),
+  // 判据只有一份（`shared/group-height-validation.ts`），Host schema、
+  // 客户端纯函数与设置卡草稿共用。
+  //
+  // 为什么是 `z.transform` 而不是 `.refine()`：本仓库的 schemastery 没有
+  // refine（写了会 TypeError）。`z.number()` 本身接受 NaN / Infinity，
+  // 只能在 transform 回调里抛 `z.ValidationError` 拒绝。
+  //
+  // 注意 transform 的回调**只收到 value**（运行时不会传 options），因此
+  // 构造 ValidationError 时必须自己给一个空的 options；直接透传会读到
+  // `undefined.path` 而抛 TypeError。
+  [GROUP_HEIGHT_PERCENT_FIELD]: z.transform(
+    z.number(),
+    (value) => {
+      if (!isValidGroupHeightPercent(value)) {
+        throw new z.ValidationError(
+          `expected a finite non-negative height percentage whose derived CSS values stay finite, but got ${value}`,
+          {},
+        )
+      }
+      return value
+    },
+  ).default(DEFAULT_GROUP_HEIGHT_PERCENT).volatile(),
   [GROUP_HEIGHT_HISTORY_FIELD]: z.boolean().default(false).volatile(),
 })
 

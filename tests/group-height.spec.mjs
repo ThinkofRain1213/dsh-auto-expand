@@ -16,12 +16,18 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import z from '@deepseek-ai/schemastery'
 
 import {
   DEFAULT_GROUP_HEIGHT_PERCENT,
   GROUP_HEIGHT_HISTORY_FIELD, GROUP_HEIGHT_PERCENT_FIELD, GROUP_HEIGHT_UNLIMITED_FIELD,
   groupHeight,
 } from '../src/client/group-height.ts'
+import {
+  MAX_GROUP_HEIGHT_PERCENT,
+  isValidGroupHeightPercent,
+} from '../src/shared/group-height-validation.ts'
+import { Config as HostConfig } from '../src/index.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = path => readFileSync(join(ROOT, path), 'utf8')
@@ -124,6 +130,139 @@ test('判断顺序：capped 优先于 unlimited', () => {
   assert.equal(groupHeight({ ...base, capped: false, unlimited: true }), null)
 })
 
+// ── 共享判据：非负、有限、派生乘法有限 ─────────────────────────────────
+//
+// 高度百分比会同时参与两次派生乘法（`percent * 4` 与 `percent * 0.5`）。
+// 只要其中一个溢出成 Infinity，生成的 `min(Infinitypx, …)` 就是**无效声明**，
+// 浏览器静默忽略整条规则 —— 表现为「设了值却没反应」。
+//
+// 上界因此必须是「派生乘法仍有限」的精确边界，而不是任意产品上界
+// （1000 / 10000 都是编造的，设计明确禁止）。
+
+test('MAX_GROUP_HEIGHT_PERCENT 是派生乘法仍有限的精确上界', () => {
+  assert.equal(MAX_GROUP_HEIGHT_PERCENT, Number.MAX_VALUE / 4)
+  assert.equal(MAX_GROUP_HEIGHT_PERCENT * 4, Number.MAX_VALUE,
+    '上界乘以 4 必须恰好等于 MAX_VALUE（再多一点就会溢出）')
+  assert.equal(Number.isFinite(MAX_GROUP_HEIGHT_PERCENT * 4), true)
+  assert.equal(Number.isFinite((MAX_GROUP_HEIGHT_PERCENT * 2) * 4), false,
+    '两倍上界再乘 4 必须溢出，否则这个上界不是「派生乘法有限」的边界')
+})
+
+test('isValidGroupHeightPercent：NaN / ±Infinity / 溢出 / 负数 / null 全部非法', () => {
+  // 这一组是「写进 CSS 会得到 NaNpx / Infinitypx」的全部输入。
+  // `null` 与字符串不属于数值契约，同样必须被拒。
+  for (const value of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    1e308,
+    Number.MAX_VALUE,
+    Number.MAX_VALUE / 2,
+    -1,
+    -Number.MIN_VALUE,
+    null,
+    undefined,
+    '100',
+  ]) {
+    assert.equal(isValidGroupHeightPercent(value), false, `${String(value)} 必须被判为非法`)
+  }
+})
+
+test('isValidGroupHeightPercent：0、小数与上界本身合法', () => {
+  // 2.5 是合法 CSS（min(10px, 1.25vh)）；不设任意产品上界。
+  for (const value of [0, 0.5, 2.5, 100, MAX_GROUP_HEIGHT_PERCENT]) {
+    assert.equal(isValidGroupHeightPercent(value), true, `${value} 必须被判为合法`)
+  }
+})
+
+test('groupHeight 对非法百分比不写内联样式（绝不生成 NaNpx / Infinitypx）', () => {
+  for (const percent of [
+    Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY,
+    1e308, Number.MAX_VALUE, -1,
+  ]) {
+    assert.equal(groupHeight({ ...base, percent }), null,
+      `${String(percent)} 必须回落到官方 CSS，而不是写一条被浏览器忽略的声明`)
+  }
+})
+
+test('groupHeight 在合法上界生成的 CSS 数值仍有限', () => {
+  const style = groupHeight({ ...base, percent: MAX_GROUP_HEIGHT_PERCENT })
+  assert.ok(style !== null, '上界本身合法，必须生成样式')
+  assert.doesNotMatch(style.maxHeight, /NaN|Infinity/,
+    '生成的 max-height 里不得出现 NaN / Infinity')
+  const numbers = [...style.maxHeight.matchAll(/([-+\d.e]+)(?:px|vh)/g)]
+    .map(match => Number(match[1]))
+  assert.equal(numbers.length, 2, `必须解析出两个派生数值：${style.maxHeight}`)
+  for (const number of numbers) {
+    assert.equal(Number.isFinite(number), true, `${number} 必须是有限数`)
+  }
+})
+
+// ── Host schema：非有限值必须在写入边界被拒绝 ─────────────────────────
+
+/**
+ * 剥掉注释，只留可执行代码。
+ *
+ * 「有没有用 refine」必须看代码：注释里解释「为什么不用 refine」是正常的，
+ * 但不能反过来让注释豁免一次真实调用。
+ * @param source - 源码文本。
+ * @returns 去掉块注释与行注释的文本。
+ */
+function withoutComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+}
+
+/**
+ * 读取 Host schema 解析后的某个字段值。
+ *
+ * 所有设置字段都是 `volatile()`：解析结果不是裸值，而是带 `get()` 的稳定
+ * 引用包装（`Volatile<number>`）。断言必须走 `.get()`，否则比较的是包装对象。
+ * @param input - 传给 `HostConfig` 的原始设置文档。
+ * @param field - 字段名。
+ * @returns 解析后的裸值。
+ */
+function hostValue(input, field) {
+  return HostConfig(input)[field].get()
+}
+
+test('Host schema 拒绝 NaN / ±Infinity / 溢出 / 负数的百分比', () => {
+  for (const value of [
+    Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY,
+    1e308, Number.MAX_VALUE, Number.MAX_VALUE / 2, -1,
+  ]) {
+    assert.throws(
+      () => HostConfig({ [GROUP_HEIGHT_PERCENT_FIELD]: value }),
+      z.ValidationError,
+      `${String(value)} 必须被 Host schema 拒绝（否则会写进设置文档，派生时溢出）`,
+    )
+  }
+})
+
+test('Host schema 接受 0 / 小数 / 上界，null 与缺省回落到 100', () => {
+  for (const value of [0, 2.5, MAX_GROUP_HEIGHT_PERCENT]) {
+    assert.equal(
+      hostValue({ [GROUP_HEIGHT_PERCENT_FIELD]: value }, GROUP_HEIGHT_PERCENT_FIELD),
+      value,
+      `${value} 是合法输入`,
+    )
+  }
+  for (const value of [null, undefined]) {
+    assert.equal(
+      hostValue({ [GROUP_HEIGHT_PERCENT_FIELD]: value }, GROUP_HEIGHT_PERCENT_FIELD),
+      DEFAULT_GROUP_HEIGHT_PERCENT,
+      `${String(value)} 必须回落到默认值 100`,
+    )
+  }
+  assert.equal(
+    hostValue({}, GROUP_HEIGHT_PERCENT_FIELD), DEFAULT_GROUP_HEIGHT_PERCENT,
+  )
+})
+
+test('Host schema 的百分比默认值等于客户端默认值 100', () => {
+  assert.equal(hostValue({}, GROUP_HEIGHT_PERCENT_FIELD), 100)
+  assert.equal(DEFAULT_GROUP_HEIGHT_PERCENT, 100)
+})
+
 // ── 文案 ────────────────────────────────────────────────────────────────
 
 test('高度文案键在中英两套里都存在且非空', async () => {
@@ -131,7 +270,8 @@ test('高度文案键在中英两套里都存在且非空', async () => {
   const keys = [
     'heightUnlimitedTitle', 'heightUnlimitedDesc',
     'heightPercentTitle', 'heightPercentDesc',
-    'heightPercentTooSmall', 'heightOverridden', 'heightReset',
+    'heightPercentTooSmall', 'heightPercentNotNumber', 'heightPercentNegative',
+    'heightPercentTooLarge', 'heightOverridden', 'heightReset',
     'heightHistoryTitle', 'heightHistoryDesc',
     'gatedByHeightUnlimited', 'heightIdle',
   ]
@@ -140,6 +280,9 @@ test('高度文案键在中英两套里都存在且非空', async () => {
     assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en 缺 ${key}`)
   }
   assert.equal(zh.heightPercentTooSmall, '高度过小，内容几乎不可见')
+  // 「过大」与「不是数字」「负数」必须分开说：1e308 是数字，说「请填数字」是错的。
+  assert.notEqual(zh.heightPercentTooLarge, zh.heightPercentNotNumber)
+  assert.notEqual(en.heightPercentTooLarge, en.heightPercentNotNumber)
 })
 
 test('settings.ts 与 group-height.ts 的三处字段名必须逐字相同', () => {
@@ -157,11 +300,17 @@ test('settings.ts 与 group-height.ts 的三处字段名必须逐字相同', () 
   }
 })
 
-// ── 非法输入判据（与 UI 层的 NumberRow 保持一致）──────────────────────
+// ── 非法输入判据（与 UI 层的 NumberRow 共用同一份）─────────────────────
 
 /**
- * 复现 `NumberRow` 里的判据，确认它的行为与官方 `settingsNumberField` 一致、
- * 只多一条「非负」。
+ * 复现 `NumberRow` 的**合法性**判定。
+ *
+ * 合法性不再是这里另写一份 `!Number.isFinite(num) || num < 0` 的副本，
+ * 而是直接消费 `isValidGroupHeightPercent` —— 生产代码与测试消费同一个谓词，
+ * 上界（派生乘法溢出）只可能在一处修改。
+ *
+ * 「为什么非法」由 `NumberRow` 自己分三类（不是数字 / 负数 / 过大）以便给出
+ * 不同文案；那一步不参与合法性判定。
  *
  * 单测放在这里而不是渲染测试里：`settings-card.tsx` 依赖 React 与 slot 运行时，
  * Node 里加载不了；而这条判据本身就是纯数学，可以直接复述。
@@ -170,10 +319,10 @@ test('settings.ts 与 group-height.ts 的三处字段名必须逐字相同', () 
  */
 function classify(draft) {
   const trimmed = draft.trim()
-  const num = trimmed === '' ? null : Number(trimmed)
-  const notNumber = trimmed !== '' && !Number.isFinite(num)
-  const negative = Number.isFinite(num) && num < 0
-  return { invalid: notNumber || negative, value: notNumber || negative ? null : num }
+  if (trimmed === '') return { invalid: false, value: null }
+  const num = Number(trimmed)
+  const invalid = !isValidGroupHeightPercent(num)
+  return { invalid, value: invalid ? null : num }
 }
 
 test('空输入合法（视作恢复默认）', () => {
@@ -202,18 +351,70 @@ test('全角数字非法（照搬官方：Number() 不认全角）', () => {
     '官方 parse 用 Number.isFinite，全角数字是 NaN —— 这是照搬官方的代价')
 })
 
-test('NaN 与 Infinity 都非法', () => {
+test('NaN 与 ±Infinity 都非法', () => {
   assert.equal(classify('NaN').invalid, true)
   assert.equal(classify('Infinity').invalid, true)
+  assert.equal(classify('-Infinity').invalid, true)
+})
+
+test('派生乘法会溢出的草稿非法（1e308 / MAX_VALUE）', () => {
+  // 1e308 是**有限数**，旧判据会放行，然后生成 `min(Infinitypx, …)`：
+  // 浏览器忽略整条声明，用户看到「输入没反应」。上界必须与派生乘法一致。
+  assert.equal(classify('1e308').invalid, true)
+  assert.equal(classify(String(Number.MAX_VALUE)).invalid, true)
+  assert.equal(classify(String(MAX_GROUP_HEIGHT_PERCENT)).invalid, false,
+    '上界本身必须合法')
+})
+
+test('草稿判据与共享谓词逐字一致', () => {
+  for (const draft of ['0', '2.5', '100', '1e308', '-1', 'abc', 'Infinity', '']) {
+    const trimmed = draft.trim()
+    const expected = trimmed !== '' && !isValidGroupHeightPercent(Number(trimmed))
+    assert.equal(classify(draft).invalid, expected, `草稿 "${draft}" 的判定必须与共享谓词一致`)
+  }
 })
 
 test('负数比"不是数字"优先报错（文案要分开）', () => {
-  // -5 是有限数但为负；abc 不是数字。两者 invalid 文案不同。
+  // -5 是有限数但为负；abc 不是数字；1e308 是有限数但过大。三者 invalid 文案不同。
   const neg = classify('-5')
   const notNum = classify('abc')
-  assert.equal(neg.invalid && notNum.invalid, true)
+  const tooLarge = classify('1e308')
+  assert.equal(neg.invalid && notNum.invalid && tooLarge.invalid, true)
   assert.equal(neg.value, null)
   assert.equal(notNum.value, null)
+  assert.equal(tooLarge.value, null)
+})
+
+// ── 共享判据的接线 ────────────────────────────────────────────────────
+//
+// 判据本身是纯函数，但「三处是否真的消费它」只能靠源码断言守住：
+// 任何一处退回自己那份 `Number.isFinite` 副本，上界修复就会被静默绕过。
+
+test('Host schema / groupHeight / 设置卡草稿都消费共享判据', () => {
+  const shared = read('src/shared/group-height-validation.ts')
+  assert.match(shared, /export const MAX_GROUP_HEIGHT_PERCENT = Number\.MAX_VALUE \/ 4/)
+  assert.match(shared, /export function isValidGroupHeightPercent\(value: number\): boolean/)
+
+  // Host schema 用 transform + ValidationError（schemastery 没有 refine）。
+  // 注释里会解释「为什么不用 refine」，断言前先剥掉注释。
+  const host = withoutComments(read('src/index.ts'))
+  assert.match(host,
+    /import \{ isValidGroupHeightPercent \} from '\.\/shared\/group-height-validation\.ts'/)
+  assert.match(host, /z\.transform\(/)
+  assert.match(host, /new z\.ValidationError\(/)
+  assert.doesNotMatch(host, /\.refine\(/, 'schemastery 没有 refine，用了会直接 TypeError')
+
+  // 纯函数：非法百分比返回 null，不生成内联样式。
+  const pure = withoutComments(read('src/client/group-height.ts'))
+  assert.match(pure,
+    /import \{ isValidGroupHeightPercent \} from '\.\.\/shared\/group-height-validation\.ts'/)
+  assert.match(pure, /if \(!isValidGroupHeightPercent\(input\.percent\)\) return null/)
+
+  // 草稿：合法性判定复用共享谓词，而不是再写一份有限/非负判断。
+  const card = withoutComments(read('src/client/settings-card.tsx'))
+  assert.match(card,
+    /import \{[^}]*isValidGroupHeightPercent[^}]*\} from '\.\.\/shared\/group-height-validation\.ts'/)
+  assert.match(card, /return !isValidGroupHeightPercent\(Number\(trimmed\)\)/)
 })
 
 // ── 组关闭首帧：AutoGroupSeat 接线 ─────────────────────────────────────

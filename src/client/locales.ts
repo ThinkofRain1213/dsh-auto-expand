@@ -80,6 +80,9 @@ export const zh = {
   heightPercentTooSmall: '高度过小，内容几乎不可见',
   heightPercentNotNumber: '请填数字',
   heightPercentNegative: '请填非负数',
+  // 1e308 是**有限数**，但派生乘法会溢出成 Infinity（无效 CSS）。
+  // 说「请填数字」是错的，必须单独说「过大」。
+  heightPercentTooLarge: '数值过大，无法生成有效高度',
   heightOverridden: '已覆盖',
   heightReset: '恢复默认',
   heightHistoryTitle: '历史轮次也应用',
@@ -129,6 +132,7 @@ export const en = {
   heightPercentTooSmall: 'Too small — content is barely visible',
   heightPercentNotNumber: 'Enter a number',
   heightPercentNegative: 'Enter a non-negative number',
+  heightPercentTooLarge: 'Too large to produce a valid height',
   heightOverridden: 'Overridden',
   heightReset: 'Reset',
   heightHistoryTitle: 'Apply to past turns too',
@@ -140,7 +144,7 @@ export const en = {
   groupReasoning: 'Reasoning',
   groupTool: 'Tools',
   groupHeight: 'Height',
-} as const
+} as const satisfies Record<SettingsKey, string>
 
 /** 本命名空间的文案键。 */
 export type SettingsKey = keyof typeof zh

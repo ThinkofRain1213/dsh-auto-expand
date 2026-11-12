@@ -22,7 +22,7 @@ import {
 import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
 import { SETTINGS_NS, en, zh } from './locales.ts'
 import type {
-  AutoExpandClientContext, ConfigFormsService, LocaleService,
+  AutoExpandClientContext, ConfigForm, LocaleService,
 } from './contract/client-services.d.ts'
 
 /** 本插件设置命名空间（= Host 半边在 `cordis.patch.yml` 里的 entry id）。 */
@@ -76,28 +76,59 @@ export interface AutoExpandSettings {
   readonly groupHeightHistory: boolean
 }
 
-/** `configForms.get()` 返回的最小契约（只取本插件用到的部分）。 */
-export interface ConfigFormLike {
-  /** @returns 当前同步快照；首次 Host 视图到达前 `value` 为 `undefined`。 */
-  getSnapshot(): { readonly value?: Partial<AutoExpandSettings> | undefined }
-  subscribe(listener: () => void): () => void
-  set(field: string, value: unknown): Promise<boolean>
+/**
+ * `syncFrom` 用来做浅比较的字段清单。
+ *
+ * 等值链写成 `a === b && c === d && …` 时，新增字段忘记扩展就会**静默失去
+ * 通知**：UI 能改、写进 Host 也成功，但渲染层读到的还是旧值——不报错，
+ * 只是不生效。把「比较哪些字段」集中到一份清单，并让
+ * `tests/host-lifecycle.spec.mjs` 逐字段发布变化来钉住它。
+ *
+ * 顺序 = Host 设置文档的字段顺序（`tests/contract-consistency.spec.mjs`
+ * 会钉住）。
+ */
+const SETTINGS_KEYS = [
+  'groupAutoExpand',
+  'reasoningAutoExpand',
+  'toolAutoExpand',
+  'reasoningCollapseTiming',
+  'toolCollapseTiming',
+  'inspectButtonHideScope',
+  'groupHeightUnlimited',
+  'groupHeightPercent',
+  'groupHeightHistory',
+] as const satisfies readonly (keyof AutoExpandSettings)[]
+
+/**
+ * 两份设置快照是否逐字段相等。
+ *
+ * 只比较 `SETTINGS_KEYS` 里的字段：快照对象上不携带 `status`/`revision`
+ * 之类的表单元数据，但集中比较仍然比手写等值链更不容易漏字段。
+ * @param left - 一份设置快照。
+ * @param right - 另一份设置快照。
+ * @returns 所有字段都相等时为真。
+ */
+function sameSettings(left: AutoExpandSettings, right: AutoExpandSettings): boolean {
+  return SETTINGS_KEYS.every(key => left[key] === right[key])
 }
 
 /**
- * 只注入 `configForms` 的作用域。
+ * `configForms.get()` 返回的表单契约。
  *
- * 故意**不**声明 `locale`：写入权威与展示文案是两件独立的事，见
- * `installOptionalSettings`。
+ * 直接复用契约文件里的**真实泛型** `ConfigForm<T>`，不再在本地复制一份
+ * 结构（`ConfigFormLike` 曾经是第二份 `ConfigForm`，两处漂移时类型系统
+ * 不会报错）。
  */
-export interface ConfigFormsScope extends AutoExpandClientContext {
-  readonly configForms: ConfigFormsService
-}
+export type ConfigFormLike = ConfigForm<AutoExpandSettings>
 
 /**
  * 只注入 `locale` 的作用域。
  *
- * 同样故意不声明 `configForms`：卡片显示与写入接管互不依赖。
+ * 故意不声明 `configForms`：卡片显示与写入接管互不依赖。
+ *
+ * 注意 `configForms` 作用域不在这里重复声明：它由
+ * `AutoExpandClientContext.inject` 的泛型直接推导（`scope` 参数自动带上
+ * `configForms` 成员），因此不需要 `as unknown as` 双重断言。
  */
 export interface LocaleScope extends AutoExpandClientContext {
   readonly locale: LocaleService
@@ -158,16 +189,7 @@ function readSettings(form: ConfigFormLike): AutoExpandSettings {
  */
 function syncFrom(form: ConfigFormLike): void {
   const next = readSettings(form)
-  const current = settingsSource.getSnapshot()
-  if (next.groupAutoExpand === current.groupAutoExpand
-    && next.reasoningAutoExpand === current.reasoningAutoExpand
-    && next.toolAutoExpand === current.toolAutoExpand
-    && next.reasoningCollapseTiming === current.reasoningCollapseTiming
-    && next.toolCollapseTiming === current.toolCollapseTiming
-    && next.inspectButtonHideScope === current.inspectButtonHideScope
-    && next.groupHeightUnlimited === current.groupHeightUnlimited
-    && next.groupHeightPercent === current.groupHeightPercent
-    && next.groupHeightHistory === current.groupHeightHistory) return
+  if (sameSettings(next, settingsSource.getSnapshot())) return
   settingsSource.set(next)
 }
 
@@ -220,11 +242,15 @@ export function installOptionalSettings(
   registerCard: (scope: LocaleScope) => void,
 ): void {
   // 写入权威：官方 ConfigForm 的串行 queue / writeGeneration / recovery。
+  //
+  // 回调参数由 `inject` 的泛型从依赖名推导成
+  // `AutoExpandClientContext & Pick<AutoExpandServices, 'configForms'>`，
+  // 因此直接 `scope.configForms` 即可 —— 不需要（也不允许）`as unknown as`
+  // 双重断言把作用域再收窄一次。
   ctx.inject(['configForms'], (scope) => {
-    const forms = scope as unknown as ConfigFormsScope
-    forms.effect(
+    scope.effect(
       () => attachSettingsForm(
-        forms.configForms.get<Partial<AutoExpandSettings>>(AUTO_EXPAND_NAMESPACE),
+        scope.configForms.get<AutoExpandSettings>(AUTO_EXPAND_NAMESPACE),
       ),
       'dsh-auto-expand: 接管设置',
     )
@@ -232,12 +258,11 @@ export function installOptionalSettings(
 
   // 展示：字典 + 卡片，只依赖 locale。
   ctx.inject(['locale'], (scope) => {
-    const localized = scope as unknown as LocaleScope
-    localized.effect(
-      () => localized.locale.register(SETTINGS_NS, { zh, en }),
+    scope.effect(
+      () => scope.locale.register(SETTINGS_NS, { zh, en }),
       'dsh-auto-expand: 字典',
     )
-    registerCard(localized)
+    registerCard(scope)
   })
 }
 
@@ -255,6 +280,11 @@ export function installOptionalSettings(
  * 为什么要 `writeSeq` 守卫：官方 queue 串行，一次传输失败的结算可能晚于
  * 更新的乐观投影；只有最新一次本地写入才有资格对账，过期失败必须放手，
  * 否则会用旧快照覆盖更新的写入。
+ *
+ * 为什么**同值写入不占序号**：`writeOptimistic` 对「与当前快照相同」的值直接
+ * 返回 true（不写 Host）。若它照样递增 `writeSeq`，就会「取代」更早一次
+ * 尚未结算的失败——那次失败的 `seq` 落后，失去对账资格，本地快照永远停在
+ * 乐观值上，而 Host 从未接受它。no-op 不发起写入，自然也不该有结算权。
  * @param field - 字段名。
  * @param value - 新值。
  * @returns 写入是否被 Host 接受。
@@ -264,7 +294,9 @@ export async function setAutoExpandSetting<Field extends keyof AutoExpandSetting
   value: AutoExpandSettings[Field],
 ): Promise<boolean> {
   const form = attached?.form
-  const seq = ++writeSeq
+  // 读取当前值只用于判断这次是否是 no-op（真正的比较在 writeOptimistic 里）。
+  const noop = settingsSource.getSnapshot()[field] === value
+  const seq = noop ? writeSeq : ++writeSeq
   const accepted = await writeOptimistic(settingsSource, form, field, value)
   if (!accepted && form !== undefined && seq === writeSeq) syncFrom(form)
   return accepted

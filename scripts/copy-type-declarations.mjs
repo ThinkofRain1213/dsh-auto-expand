@@ -29,11 +29,18 @@
  * 安装，绝不能复制进产物。找不到源码时**失败**而不是静默跳过：静默跳过等于
  * 把悬空导入留在发布包里。
  *
+ * ## 为什么必须按内容刷新
+ *
+ * 镜像一旦存在（上一次构建留下的 `lib/types`），「目标存在」就不再是
+ * 「与源码一致」的证明：源码改动后相对导入仍然能解析，只是解析到**旧字节**，
+ * 于是发布包带着过期的公开类型通过全部门禁。因此目标存在时要比较内容：
+ * 不同就覆盖，相同才跳过（幂等）。
+ *
  * 用法（由 `pnpm build` 在 `build:types` 之后调用）：
  *   node scripts/copy-type-declarations.mjs
  */
 import { copyFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** 项目根目录（本文件在 `scripts/` 下）。 */
@@ -92,44 +99,82 @@ function candidatesOf(directory, specifier) {
 }
 
 /**
- * 找出声明产物里无法解析的相对导入，并映射回源码文件。
- * @param {string} root - 项目根。
- * @returns {{ from: string, specifier: string, source: string, target: string }[]} 需要复制的项（仓库相对路径）。
+ * 声明产物里每个相对导入对应的手写 `.d.ts` 镜像。
+ *
+ * 两类都要处理：
+ *  - `missing`：目标不存在（`tsc` 不会把手写 `.d.ts` 输入复制到
+ *    `declarationDir`）；
+ *  - `stale`：目标存在但内容与源码不同——只按「目标是否存在」判断会永远保留
+ *    上一次构建的旧字节，发布过期的公开类型。
+ *
+ * 只有「目标存在 + 源码是 `.d.ts` + 内容不同」才算 `stale`：生成的声明对应
+ * 源码是 `.ts`/`.tsx`，其 `.d.ts` 源码路径不存在，因此不会被误复制。
+ * @param {string} [root] - 项目根（测试可指向受控夹具）。
+ * @returns {{ from: string, specifier: string, source: string, target: string, status: 'missing' | 'stale' }[]} 需要处理的镜像项（`source` / `target` 为绝对路径）。
  */
-export function missingDeclarationImports(root = ROOT) {
+export function declarationMirrors(root = ROOT) {
   const typesRoot = join(root, TYPES_ROOT)
-  /** @type {{ from: string, specifier: string, source: string, target: string }[]} */
-  const missing = []
+  /** @type {{ from: string, specifier: string, source: string, target: string, status: 'missing' | 'stale' }[]} */
+  const mirrors = []
   for (const file of declarationFiles(root)) {
     const source = readFileSync(file, 'utf8')
     for (const match of source.matchAll(/(?:from\s*|import\s*\(\s*|\bimport\s+)['"](\.[^'"]+)['"]/g)) {
       const specifier = match[1]
       const candidates = candidatesOf(dirname(file), specifier)
-      if (candidates.some(candidate => existsSync(candidate))) continue
+      const existing = candidates.find(candidate => existsSync(candidate))
+      if (existing !== undefined) {
+        // 目标已存在：只有手写 `.d.ts` 镜像才需要按内容刷新。越界（`../` 逃出
+        // lib/types）的说明符不参与，避免把源码目录之外的路径当镜像。
+        const mirror = relative(typesRoot, existing)
+        if (mirror === '' || mirror.startsWith('..') || isAbsolute(mirror)) continue
+        const sourcePath = join(root, SOURCE_ROOT, mirror)
+        if (!sourcePath.endsWith('.d.ts') || !existsSync(sourcePath)) continue
+        if (readFileSync(sourcePath).equals(readFileSync(existing))) continue
+        mirrors.push({
+          from: relative(root, file).split('\\').join('/'),
+          specifier,
+          source: sourcePath,
+          target: existing,
+          status: 'stale',
+        })
+        continue
+      }
       // 声明产物镜像 `src` 的目录结构（rootDir 推断为 src），因此源码路径可由
       // 「相对 lib/types 的路径」直接还原。
       const target = candidates[0]
       const sourcePath = join(root, SOURCE_ROOT, relative(typesRoot, target))
-      missing.push({
+      mirrors.push({
         from: relative(root, file).split('\\').join('/'),
         specifier,
         source: sourcePath,
         target,
+        status: 'missing',
       })
     }
   }
-  return missing
+  return mirrors
 }
 
 /**
- * 复制声明图里缺失的 `.d.ts` 源码文件。
+ * 找出声明产物里无法解析的相对导入，并映射回源码文件。
+ * @param {string} [root] - 项目根。
+ * @returns {{ from: string, specifier: string, source: string, target: string }[]} 缺失的手写声明（仓库相对路径）。
+ */
+export function missingDeclarationImports(root = ROOT) {
+  return declarationMirrors(root)
+    .filter(item => item.status === 'missing')
+    .map(({ from, specifier, source, target }) => ({ from, specifier, source, target }))
+}
+
+/**
+ * 复制缺失的 `.d.ts` 源码文件，并刷新与源码不一致的陈旧镜像。
  * @param {{ root?: string }} [options] - `root` 允许测试指向受控夹具。
- * @returns {{ copied: string[] }} 已复制的仓库相对路径。
+ * @returns {{ copied: string[] }} 已复制/刷新的仓库相对路径（内容相同则跳过）。
  */
 export function copyTypeDeclarations(options = {}) {
   const root = options.root ?? ROOT
   const copied = []
-  for (const item of missingDeclarationImports(root)) {
+  for (const item of declarationMirrors(root)) {
     if (!existsSync(item.source)) {
       throw new Error(
         `${item.from} 引用了 ${item.specifier}，但源码 ${relative(root, item.source).split('\\').join('/')} 不存在。`

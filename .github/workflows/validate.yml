@@ -16,6 +16,10 @@ on:
 
 # 同一 ref 只留一次运行：否则同仓分支同时触发 push 与 pull_request 两次，
 # 且每次后续 push 都会再堆一轮。
+#
+# 并发组按 `github.ref` 去重，**不能**改成 `github.head_ref`：后者只有分支名，
+# 不同 fork 的同名分支（`fix/typo`）会共享同一个并发组并互相取消。`pull_request`
+# 事件的 `github.ref` 是 `refs/pull/<N>/merge`，按 PR 唯一，fork 因此天然隔离。
 # main 上 `cancel-in-progress` 关闭：main 的运行记录是「这条分支是绿的」的证据，
 # 后来的 push 应当排队而不是取消它。
 concurrency:
@@ -39,11 +43,13 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [24]
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      # 固定到完整 40 位 commit SHA：tag 可被移动，校验工作流没有理由为此
+      # 接受「构建时跑的是另一份代码」。行尾注释记录版本号，两者一起更新。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.4.1
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
@@ -76,24 +82,29 @@ jobs:
       - name: Typecheck, build, test, smoke
         run: pnpm verify
       - name: Pack self-check
+        # 自带第二次构建：先证明构建可复现，再比较入库产物。
         run: pnpm pack:check
-      - name: Release readiness
-        # 独立的发布事实检查：版本号/CHANGELOG 章节/locale 文案/打包清单/
-        # 构建产物已入库。它会跑 `git ls-files lib/`，因此需要 checkout 的 .git。
-        run: pnpm verify:release
       - name: Assert committed bundles match src
-        # `lib/` 是入库的，npm 的 tarball 由它构成。重新构建后若 `lib/` 有变化，
+        # `lib/` 是入库的，npm 的 tarball 由它构成。第二次构建后若 `lib/` 有变化，
         # 说明有人改了源码却没提交构建产物——那会让发布的包与源码不一致。
+        # 两条门禁分开报：已跟踪文件被修改 vs 出现未入库的新产物。
+        # `* text=auto eol=lf`（.gitattributes）保证跨平台构建逐字节可复现。
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "$(git status --porcelain -- lib/)" ]; then
-            echo "::error::lib/ 与 src/ 不同步，请在本机跑 pnpm build 并提交 lib/"
-            git status --porcelain -- lib/
-            echo "--- 字节数 ---"
-            wc -c lib/*.js lib/*.js.map 2>/dev/null || true
-            echo "--- diff（前 80 行）---"
+          if ! git diff --exit-code -- lib/; then
+            echo "::error::lib/ 与 src/ 不同步（已跟踪产物有未提交修改），请在本机跑 pnpm build 并提交 lib/"
             git diff --stat -- lib/ || true
-            git diff -- lib/ | head -80 || true
             exit 1
           fi
+          UNTRACKED="$(git ls-files --others --exclude-standard -- lib/)"
+          if [ -n "$UNTRACKED" ]; then
+            echo "::error::lib/ 下有未入库的产物，请 git add lib/"
+            printf '%s\n' "$UNTRACKED"
+            exit 1
+          fi
+      - name: Release readiness
+        # 独立的发布事实检查：版本号/CHANGELOG 章节/locale 文案/打包清单/
+        # 构建产物已入库且与工作区一致。它会跑 `git ls-files lib/`，因此需要
+        # checkout 的 .git。
+        run: pnpm verify:release

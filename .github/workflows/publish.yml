@@ -47,17 +47,18 @@ jobs:
   publish:
     name: Publish trusted npm release
     runs-on: ubuntu-latest
-    # 按发布 tag 串行化。
+    # 按**包**串行化，而不是按发布 tag。
     #
-    # 「是否已发布」的检查与 `npm publish` 是两个独立步骤，没有这个并发组时，
-    # 两个重叠的运行（`release: published` 事件 + 手动 `workflow_dispatch`，
-    # 或一次重跑）可能都看到 `skip=false` 然后同时发布同一版本：第一个成功，
-    # 第二个因重复而失败——对什么都没做错的操作者来说是个莫名其妙的报错。
+    # 「是否已发布」的检查、registry `dist-tags.latest` 的读取与 `npm publish`
+    # 是三个独立步骤。按 tag 加锁时，**不同版本**的两次运行可以同时读到同一个
+    # 旧 latest，各自通过「严格更新」判定；后完成的那次会把 latest 写回旧版本，
+    # 所有 `npm install` 的用户因此 downgrade。`dist-tags.latest` 是包级状态，
+    # 锁也必须是包级。
     #
     # `cancel-in-progress: false` 是刻意的：排队的那次应当继续跑，然后发现该版本
     # 已存在并报告为幂等跳过，而不是被中途取消。
     concurrency:
-      group: publish-${{ github.event.release.tag_name || inputs.tag }}
+      group: publish-${{ github.repository }}
       cancel-in-progress: false
     # 卡住的 `pnpm install`/构建/`npm publish` 会让持有 `id-token: write` 的
     # runner 一直占着，直到 GitHub 默认的 6 小时上限。本作业是安装+校验+发布，
@@ -84,17 +85,17 @@ jobs:
           test "$(jq -r .draft <<<"$RELEASE_JSON")" = "false"
           test "$(jq -r .tag_name <<<"$RELEASE_JSON")" = "$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ steps.release.outputs.tag }}
-      # 固定到 commit SHA 而不是 `@v6`：本作业持有 `id-token: write` 并发布
+      # 固定到 commit SHA 而不是 `@v7`：本作业持有 `id-token: write` 并发布
       # 带签名的产物，第三方 action 的 tag 一旦被移动，注入的代码就能在一个
       # 可为 trusted publisher 铸造 OIDC token 的步骤里执行——即「以本包名义发布」。
       # 行尾注释记录人所共知的版本号，两者要一起更新。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.release.outputs.tag }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.4.1
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -135,6 +136,28 @@ jobs:
       # 来绕过「读本机 app.asar」的检查——我们没有那种检查。
       - name: Typecheck, build, test, smoke
         run: pnpm verify
+      # `pack:check` 会再构建一次（第二次构建）。之后比较入库产物，才是在证明
+      # 「构建可复现」，而不是拿一次性的生成快照当证据。
+      - name: Pack self-check
+        run: pnpm pack:check
+      - name: Assert committed bundles match src
+        # `lib/` 是入库的，npm 的 tarball 由它构成。第二次构建后若 `lib/` 有变化，
+        # 说明有人改了源码却没提交构建产物——那会让发布的包与源码不一致。
+        # 两条门禁分开报：已跟踪文件被修改 vs 出现未入库的新产物。
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code -- lib/; then
+            echo "::error::lib/ 与 src/ 不同步（已跟踪产物有未提交修改），请在本机跑 pnpm build 并提交 lib/"
+            git diff --stat -- lib/ || true
+            exit 1
+          fi
+          UNTRACKED="$(git ls-files --others --exclude-standard -- lib/)"
+          if [ -n "$UNTRACKED" ]; then
+            echo "::error::lib/ 下有未入库的产物，请 git add lib/"
+            printf '%s\n' "$UNTRACKED"
+            exit 1
+          fi
       - name: Release readiness
         run: pnpm verify:release
       - name: Check whether this version is already published
@@ -155,12 +178,39 @@ jobs:
             printf '%s\n' "$OUTPUT" >&2
             exit "$STATUS"
           fi
+      # registry 的 `dist-tags.latest` 必须在**任何** publish 之前读取：
+      # 判据读晚一步，两个版本就会各自看到旧的 latest。同版本（skip=true）
+      # 走上面的幂等跳过路径，不会到这里。
+      - name: Check publish channel
+        id: channel
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          set +e
+          LATEST="$(npm view "${NAME}" dist-tags.latest 2>&1)"
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            # 从未发布过的包没有 dist-tags：E404 是「首发」，空 latest 允许稳定版首发。
+            if grep -q 'E404' <<<"$LATEST"; then
+              LATEST=''
+            else
+              printf '%s\n' "$LATEST" >&2
+              exit "$STATUS"
+            fi
+          fi
+          TAG="$(node scripts/publish-channel.mjs "$VERSION" "$LATEST")"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "发布通道 = $TAG（registry latest = ${LATEST:-<未发布>}）"
       - name: Publish through npm OIDC
         if: steps.existing.outputs.skip != 'true'
         # tarball 由**入库的** `lib/` 构成，绝不是本作业现场构建的那份：
-        # `files` 发的是 `lib`，而上面 `verify` 里的构建与「lib 与 src 同步」的
-        # 断言一起，使这一点是安全的。
-        run: npm publish --access public --provenance --tag latest --ignore-scripts
+        # `files` 发的是 `lib`，而上面 `pack:check` 的第二次构建与
+        # 「lib 与 src 同步」的断言一起，使这一点是安全的。
+        # `--tag` 来自通道门禁：latest 只能前进，预发布/旧版已被拒绝。
+        run: npm publish --access public --provenance --tag "${{ steps.channel.outputs.tag }}" --ignore-scripts
       - name: Report idempotent skip
         if: steps.existing.outputs.skip == 'true'
         run: echo '该版本已存在，未重复发布。'

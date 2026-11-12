@@ -203,3 +203,37 @@ test('.gitignore 里细粒度的 lib 规则不应误报', () => {
   const result = verifyRelease({ root, log: quiet })
   assert.equal(result.code, 0, JSON.stringify(result.failures))
 })
+
+// ── committed-lib 一致性（Task 5）───────────────────────────────────────
+//
+// 只断言「文件存在且被跟踪」还不够：本地 `pnpm build` 改了产物却不提交时，
+// 发布的 tarball 与仓库内容不一致；而新产物忘了 `git add` 时，`files` 规则
+// 会把它漏掉，包缺文件却全绿。下面三条把这两类失败与「清单不再完整」分开报。
+
+test('lib/ 下有未入库的产物必须失败（untracked 门禁）', () => {
+  const root = makeFixture()
+  write(root, 'lib/extra.js', 'export {}\n')
+  const result = verifyRelease({ root, log: quiet })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/ 没有未入库的产物'),
+    `未入库产物必须单独报失败：${JSON.stringify(result.failures)}`)
+})
+
+test('lib/ 已跟踪产物被修改必须失败（committed-lib diff 门禁）', () => {
+  const root = makeFixture()
+  write(root, 'lib/client.js', 'window.__ModuleLoader__ = { changed: true }\n')
+  const result = verifyRelease({ root, log: quiet })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/ 没有未提交的修改'),
+    `构建产物与入库内容不一致时必须失败：${JSON.stringify(result.failures)}`)
+})
+
+test('受跟踪产物清单必须与 lib/ 实际 JS/map 完全一致', () => {
+  // 清单少一项时「逐文件 tracked」只覆盖剩下的文件，新增产物会静默漏检。
+  // Task 6 加入 `lib/types/**` 后本断言仍只比较 JS 与 map（类型声明不在清单里）。
+  const root = makeFixture()
+  const result = verifyRelease({ root, log: quiet, trackedArtifacts: ['lib/index.js'] })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('受跟踪产物清单与 lib/ 实际 JS/map 一致'),
+    `清单不完整时必须失败：${JSON.stringify(result.failures)}`)
+})

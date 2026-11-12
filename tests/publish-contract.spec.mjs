@@ -1,0 +1,157 @@
+/**
+ * 发布工作流的静态契约。
+ *
+ * 这些值没有任何类型系统能串起来，写错时 CI **看起来**仍然绿，直到真的发布：
+ *
+ *  - 第三方 action 用浮动 tag 时，tag 被移动就等于让陌生代码在一个能铸造
+ *    trusted-publisher OIDC token 的作业里执行（「以本包名义发布」）；
+ *  - `pack:check` 之前的门禁看不见「构建产物与入库内容不一致」，因为那一步
+ *    本身会重新构建；
+ *  - 未入库的 `lib/` 产物会被 `npm pack` 的 `files` 规则忽略，发出去的包
+ *    缺文件，而本地 `pnpm verify` 全绿。
+ *
+ * 这里把两个工作流的这些事实逐条钉住。新增 action 时**必须**同时提供完整
+ * 40 位 SHA 与行尾版本注释。
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
+
+/** 两个发布工作流（相对项目根）。 */
+const WORKFLOWS = ['.github/workflows/validate.yml', '.github/workflows/publish.yml']
+
+/**
+ * 读一个项目内文件。
+ * @param {string} relativePath - 相对项目根的路径。
+ * @returns {string} 文件文本。
+ */
+function read(relativePath) {
+  return readFileSync(join(PROJECT_ROOT, relativePath), 'utf8')
+}
+
+/**
+ * 取出工作流里所有 `uses:` 引用（含行尾版本注释）。
+ * @param {string} source - 工作流文本。
+ * @returns {{ ref: string, comment: string | undefined }[]} 引用列表。
+ */
+function actionRefs(source) {
+  return [...source.matchAll(/^\s*-\s+uses:\s*(\S+)(?:\s+#\s*(.+))?$/gm)]
+    .map(match => ({ ref: match[1], comment: match[2] }))
+}
+
+/**
+ * 断言某个片段存在并返回其下标。
+ * @param {string} source - 文本。
+ * @param {string} needle - 片段。
+ * @param {string} label - 失败描述。
+ * @returns {number} 下标。
+ */
+function indexOrFail(source, needle, label) {
+  const index = source.indexOf(needle)
+  assert.notEqual(index, -1, `${label} 必须存在（找不到 ${JSON.stringify(needle)}）`)
+  return index
+}
+
+test('两个工作流的每个 action 都固定到完整 40 位 SHA 并保留版本注释', () => {
+  for (const file of WORKFLOWS) {
+    const refs = actionRefs(read(file))
+    assert.ok(refs.length >= 3, `${file} 的 action 引用数量异常：${refs.length}`)
+    for (const { ref, comment } of refs) {
+      const at = ref.lastIndexOf('@')
+      assert.notEqual(at, -1, `${file} 的 action 引用缺少 @：${ref}`)
+      const name = ref.slice(0, at)
+      const sha = ref.slice(at + 1)
+      assert.match(sha, /^[0-9a-f]{40}$/,
+        `${file} 的 ${name} 必须固定到完整 40 位 commit SHA（tag 可被移动），实际 ${ref}`)
+      assert.ok(comment !== undefined && /^v\d+(?:\.\d+)*$/.test(comment.trim()),
+        `${file} 的 ${name} 必须在行尾保留版本注释（例如 \`# v7\`），实际 ${JSON.stringify(comment)}`)
+    }
+  }
+})
+
+test('两个工作流都在 verify 之后运行 pack:check 与 lib 一致性门禁', () => {
+  for (const file of WORKFLOWS) {
+    const source = read(file)
+    const verify = indexOrFail(source, 'run: pnpm verify', `${file} 的 pnpm verify`)
+    const release = indexOrFail(source, 'run: pnpm verify:release', `${file} 的 verify:release`)
+    const pack = indexOrFail(source, 'run: pnpm pack:check', `${file} 的 pnpm pack:check`)
+    // `pack:check` 会重新构建；只有在那之后比较，才是在证明「构建可复现」，
+    // 而不是拿一次性的生成快照当证据。
+    const diff = indexOrFail(source, 'git diff --exit-code -- lib/', `${file} 的 committed-lib diff 门禁`)
+    const untracked = indexOrFail(source, 'git ls-files --others --exclude-standard',
+      `${file} 的未入库产物门禁`)
+    assert.ok(verify < pack, `${file} 必须先验证再打包自检`)
+    assert.ok(verify < release, `${file} 的 verify:release 必须在 verify 之后`)
+    assert.ok(pack < diff, `${file} 的 committed-lib diff 必须在第二次构建之后`)
+    assert.ok(pack < untracked, `${file} 的未入库产物门禁必须在第二次构建之后`)
+  }
+})
+
+test('OIDC 与 provenance 不得被削弱', () => {
+  const source = read('.github/workflows/publish.yml')
+  assert.match(source, /id-token:\s*write/, 'trusted publishing 需要 id-token: write')
+  assert.match(source, /contents:\s*read/, '工作流只应读取仓库内容')
+  assert.match(source, /npm publish --access public --provenance/,
+    '发布必须带 provenance 认证')
+  assert.doesNotMatch(source, /--no-provenance|NODE_AUTH_TOKEN|NPM_TOKEN/,
+    '不得退回长期 token 或关闭 provenance')
+})
+
+test('两个工作流都保留固定 SHA 的真实 CSS 对照物构建（且在 verify 之前）', () => {
+  const shas = WORKFLOWS.map(file => {
+    const source = read(file)
+    const step = indexOrFail(source, '- name: Build pinned sibling plugin for CSS isolation',
+      `${file} 的固定 sibling 构建步骤`)
+    const verify = indexOrFail(source, 'run: pnpm verify', `${file} 的 pnpm verify`)
+    assert.ok(step < verify, `${file} 的 sibling 构建必须在 pnpm verify 之前，否则对照物不存在`)
+    const sha = /checkout\s+--detach\s+([0-9a-f]{40})/.exec(source)
+    assert.ok(sha !== null, `${file} 必须固定到完整 40 位 commit SHA`)
+    assert.match(source, /test -f \.\.\/dsh-smooth-stream\/lib\/client\.js/,
+      `${file} 必须断言真实产物存在，而不是伪造 CSS 夹具`)
+    return sha[1]
+  })
+  assert.equal(new Set(shas).size, 1, `两个工作流必须固定到同一个 SHA：${shas.join(', ')}`)
+})
+
+test('validate 的并发去重按 ref（fork 的同名分支不会互相取消）', () => {
+  const source = read('.github/workflows/validate.yml')
+  const block = /^concurrency:\n([\s\S]*?)(?=^\S)/m.exec(source)
+  assert.ok(block !== null, 'validate.yml 必须声明 concurrency')
+  assert.match(block[1], /group:\s*validate-\$\{\{\s*github\.ref\s*\}\}/,
+    '同仓分支按 ref 去重；pull_request 的 ref 是 refs/pull/<N>/merge，天然按 PR 唯一')
+  assert.doesNotMatch(block[1], /head_ref/,
+    'head_ref 只含分支名，不同 fork 的同名分支会共享并发组并互相取消')
+  assert.match(block[1], /cancel-in-progress:\s*\$\{\{\s*github\.ref\s*!=\s*'refs\/heads\/main'\s*\}\}/,
+    'main 的运行记录必须保留（不取消），其他 ref 才取消进行中的旧运行')
+})
+
+test('工作流只用只读 gh api，不得出现写方法', () => {
+  for (const file of WORKFLOWS) {
+    const source = read(file)
+    if (!source.includes('gh api')) continue
+    assert.doesNotMatch(source, /gh\s+api[^\n]*--method\s+(?:POST|PUT|PATCH|DELETE)/i,
+      `${file} 不得用 gh api 的写方法`)
+    assert.doesNotMatch(source, /gh\s+api[^\n]*\s-X\s+(?:POST|PUT|PATCH|DELETE)/i,
+      `${file} 不得用 gh api -X 的写方法`)
+  }
+})
+
+test('publish-channel 在 import.meta.main 之外提供 process.argv[1] 回退', () => {
+  // engines 允许 ^22.19.0 || >=24.0.0，而 import.meta.main 在 22.19 / 24.0
+  // 上不存在：没有回退时门禁「什么都不做然后 exit 0」——发布通道假绿。
+  const source = read('scripts/publish-channel.mjs')
+  assert.match(source, /typeof meta\.main === 'boolean'/)
+  assert.match(source, /meta = import\.meta/)
+  assert.match(source, /process\.argv\[1\]/)
+  assert.match(source, /fileURLToPath\(import\.meta\.url\)/)
+})
+
+test('发布通道复用 Task 2 的 compareVersions（不另写一套 semver）', () => {
+  const source = read('scripts/publish-channel.mjs')
+  assert.match(source, /import \{[^}]*\bcompareVersions\b[^}]*\} from '\.\/semver\.mjs'/,
+    '必须复用 scripts/semver.mjs 的 compareVersions')
+  assert.match(source, /import \{[^}]*\bparseVersion\b[^}]*\} from '\.\/semver\.mjs'/,
+    '非法版本必须由同一个解析器受控失败，而不是自行截断')
+})

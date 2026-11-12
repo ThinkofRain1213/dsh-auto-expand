@@ -11,6 +11,15 @@
  *      `lib/` 没提交或与 `src/` 不同步，发出去的包就是错的；
  *   5. **没有误提交的产物** —— 散落的 `.tgz`、临时脚本。
  *
+ * Task 5 把第 4 条从「存在且被跟踪」升级为**一致性**，三类失败分开报：
+ *
+ *  - `lib/` 下的已跟踪文件有未提交修改（本地构建过却没提交）——发布的
+ *    tarball 与仓库内容不一致；
+ *  - `lib/` 下有未入库的产物（新产物忘了 `git add`）——`files` 规则会把它
+ *    漏掉，包缺文件却全绿；
+ *  - 受跟踪产物清单与 `lib/` 实际 JS/map 不一致（清单本身退化成「只要有
+ *    任意文件」）。Task 6 加入 `lib/types/**` 后清单仍只看 JS 与 map。
+ *
  * 所有输入都从 package.json 推导，因此改了版本号却没写 CHANGELOG 章节时，
  * 这里会失败——这正是想要的约束。
  *
@@ -224,6 +233,54 @@ export function verifyRelease(options = {}) {
           tracked.includes(artifact) ? undefined : '未入库，检查 .gitignore 或忘了 git add')
       }
       log(`  lib/ 已跟踪 ${tracked.length} 个文件`)
+
+      // 已跟踪产物必须与工作区逐字节一致：本地构建过却忘记提交时，
+      // 发布的 tarball（来自工作区）与仓库内容（来自 index）不同。
+      // 用 `git diff`（工作区 vs index）而不是 `git status`：夹具是未提交的
+      // 新仓库，`status` 会把所有已 add 的文件都报成 `A`。
+      const dirty = spawnSync('git', ['diff', '--name-only', '--', 'lib/'], { cwd: root, encoding: 'utf8' })
+      if (dirty.error !== undefined || dirty.status !== 0) {
+        const detail = dirty.error?.message
+          ?? (dirty.stderr.trim() || `git 以退出码 ${dirty.status} 结束`)
+        check('lib/ 的未提交修改状态可读', false, detail)
+      } else {
+        const changed = dirty.stdout.split('\n').filter(Boolean)
+        check('lib/ 没有未提交的修改', changed.length === 0,
+          changed.length === 0 ? undefined : `请 pnpm build 后提交：${changed.join(', ')}`)
+      }
+
+      // 未入库的产物会被 `files` 规则静默漏掉：包缺文件，本地门禁全绿。
+      const untrackedListing = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--', 'lib/'],
+        { cwd: root, encoding: 'utf8' })
+      if (untrackedListing.error !== undefined || untrackedListing.status !== 0) {
+        const detail = untrackedListing.error?.message
+          ?? (untrackedListing.stderr.trim() || `git 以退出码 ${untrackedListing.status} 结束`)
+        check('lib/ 的未入库产物清单可读', false, detail)
+      } else {
+        const untracked = untrackedListing.stdout.split('\n').filter(Boolean)
+        check('lib/ 没有未入库的产物', untracked.length === 0,
+          untracked.length === 0 ? undefined : `请 git add：${untracked.join(', ')}`)
+      }
+    }
+
+    // 清单本身必须完整：新增/删除产物时若忘了同步 TRACKED_ARTIFACTS，
+    // 「逐文件 tracked」会静默退化成「只要清单里的文件在」。
+    /** @type {string[] | null} */
+    let actualArtifacts = null
+    try {
+      actualArtifacts = readdirSync(join(root, 'lib'))
+        .filter(entry => entry.endsWith('.js') || entry.endsWith('.js.map'))
+        .map(entry => `lib/${entry}`)
+        .sort()
+    } catch (error) {
+      check('lib/ 产物清单可读', false, error.message)
+    }
+    if (actualArtifacts !== null) {
+      const expected = [...trackedArtifacts].sort()
+      const same = expected.length === actualArtifacts.length
+        && expected.every((artifact, index) => artifact === actualArtifacts[index])
+      check('受跟踪产物清单与 lib/ 实际 JS/map 一致', same,
+        same ? undefined : `清单 [${expected.join(', ')}] ≠ 实际 [${actualArtifacts.join(', ')}]`)
     }
 
     let gitignore = null

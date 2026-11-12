@@ -21,7 +21,7 @@
  * 用法（工作流）：
  *
  *   set +e
- *   LATEST="$(npm view "$NAME" dist-tags.latest 2>&1)"
+ *   LATEST_JSON="$(npm view "$NAME" dist-tags.latest --json 2>"$STDERR_FILE")"
  *   STATUS=$?
  *   set -e
  *   # E404 => 从未发布，LATEST 置空；其它失败必须终止（不能当成首发）。
@@ -93,6 +93,12 @@ export function assertPublishChannel(version, currentLatest) {
 if (isMain()) {
   const [, , version, latest] = process.argv
   try {
+    // `process.argv` 少一个参数时 `latest` 是 `undefined`，与「库调用里
+    // 显式传 undefined 表示从未发布」无法区分。CLI 必须要求两个参数都在：
+    // 首发要传**显式空串** `''`，否则一次漏参的调用会被静默当成首发放行。
+    if (process.argv.length < 4) {
+      throw new Error('用法：node scripts/publish-channel.mjs <version> <latest>（首发传空串 \'\'）')
+    }
     const tag = assertPublishChannel(version, latest)
     process.stdout.write(`${tag}\n`)
   } catch (error) {

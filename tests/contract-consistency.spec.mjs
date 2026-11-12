@@ -707,14 +707,18 @@ test('三个门禁脚本都在 import.meta.main 之外提供 process.argv[1] 回
 
 test('verify-release 的受跟踪产物清单与 lib 实际 JS/map 一致', async () => {
   // 「逐文件 tracked」的前提是清单本身完整：新增/删除产物时若忘了同步这里，
-  // 门禁会再次退化成 tracked.length>0。Task 6 加入 lib/types 后本契约自动跟随
-  // （类型声明不是 .js/.js.map，不在本清单里）。
-  const { TRACKED_ARTIFACTS } = await import('../scripts/verify-release.mjs')
+  // 门禁会再次退化成 tracked.length>0。
+  //
+  // 只比较 JS/map **子集**：Task 6 会把 `lib/types/**` 声明加进
+  // TRACKED_ARTIFACTS，而声明不是 `.js`/`.js.map`。若要求整个清单与 JS/map
+  // 完全相等，一条必然变红的自相矛盾契约会逼人删掉声明；声明由 Task 6 的
+  // 独立断言守住。
+  const { TRACKED_ARTIFACTS, bundleArtifactsOf } = await import('../scripts/verify-release.mjs')
   const actual = readdirSync(join(PROJECT_ROOT, 'lib'))
     .filter(name => name.endsWith('.js') || name.endsWith('.js.map'))
     .map(name => `lib/${name}`)
     .sort()
   assert.ok(actual.length > 0, 'lib/ 下必须有构建产物')
-  assert.deepEqual([...TRACKED_ARTIFACTS].sort(), actual,
-    '受跟踪产物清单必须与 lib/ 下的实际 JS 与 map 完全一致')
+  assert.deepEqual(bundleArtifactsOf(TRACKED_ARTIFACTS), actual,
+    '受跟踪产物清单的 JS/map 子集必须与 lib/ 下的实际 JS 与 map 完全一致')
 })

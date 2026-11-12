@@ -140,6 +140,56 @@ test('CLI：允许时输出 latest，拒绝时非零退出', () => {
   assert.match(prerelease.stderr, /预发布/)
 })
 
+test('CLI 必须同时收到 version 与 latest 两个参数（漏参不得当成首发）', () => {
+  /**
+   * 运行 publish-channel 入口。
+   * @param {...string} args - 版本与 latest。
+   * @returns {import('node:child_process').SpawnSyncReturns<string>} 结果。
+   */
+  const run = (...args) => spawnSync(
+    process.execPath,
+    [join(PROJECT_ROOT, 'scripts', 'publish-channel.mjs'), ...args],
+    { cwd: PROJECT_ROOT, encoding: 'utf8' },
+  )
+
+  // 库调用里 `undefined` 表示「从未发布」，但 CLI 的 `process.argv` 少一个
+  // 参数时 latest 也是 `undefined`：两者无法区分，漏参的调用会被静默当成首发。
+  // 因此入口必须要求两个参数都在，首发要传**显式空串**。
+  const missingLatest = run('1.0.1')
+  assert.notEqual(missingLatest.status, 0, '缺少 latest 参数必须失败（首发要传显式空串）')
+  assert.match(missingLatest.stderr, /用法|latest/)
+
+  const missingBoth = run()
+  assert.notEqual(missingBoth.status, 0, '缺少全部参数必须失败')
+  assert.match(missingBoth.stderr, /用法/)
+})
+
+test('工作流向 publish-channel 显式传递 version 与 latest 两个参数', () => {
+  const code = codeOnly(PUBLISH)
+  // 少一个引号就会让空 latest 消失（`"$LATEST"` 为空时仍是显式参数）。
+  assert.match(code, /node scripts\/publish-channel\.mjs "\$VERSION" "\$LATEST"/,
+    '首发必须传显式空串：CLI 不接受漏参（undefined 与「从未发布」不能混为一谈）')
+})
+
+test('registry latest 读取走 --json 与独立 stderr，不把警告当版本号', () => {
+  const code = codeOnly(PUBLISH)
+  const latestLine = code.split('\n').find(line => line.includes('npm view "${NAME}" dist-tags.latest'))
+  assert.ok(latestLine !== undefined, '必须读取 registry 的 dist-tags.latest')
+  assert.match(latestLine, /--json/,
+    '必须用 --json：人类可读输出（含 npm 警告）不能被当成版本号')
+  assert.doesNotMatch(latestLine, /2>&1/,
+    'stderr 不得并入版本号：npm 的警告会变成一个「看起来像版本」的垃圾串')
+  assert.match(latestLine, /2>"\$STDERR_FILE"/, 'stderr 必须单独落盘')
+  assert.match(code, /LATEST_JSON=/, '--json 输出是带引号的 JSON 字符串，必须先接收再解析')
+  assert.match(code, /JSON\.parse\(/, '必须用 JSON.parse 解析 --json 输出，而不是把原文当版本')
+  assert.match(code, /typeof value !== "string"/,
+    '非字符串的 latest（例如 `null`）必须失败，不能继续当成首发')
+  assert.match(code, /grep -q 'E404' "\$STDERR_FILE"/,
+    'E404 仍表示从未发布，必须允许稳定版首发')
+  assert.match(code, /exit "\$STATUS"/,
+    '非 E404 的 registry 错误必须终止，不能当成首发')
+})
+
 // ── 工作流顺序与并发 ──────────────────────────────────────────────────
 
 test('publish 使用包级并发锁（不是 per-tag 锁）', () => {

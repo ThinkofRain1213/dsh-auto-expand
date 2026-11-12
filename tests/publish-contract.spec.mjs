@@ -54,6 +54,99 @@ function indexOrFail(source, needle, label) {
   return index
 }
 
+/**
+ * 去掉整行注释，只留 YAML 的可执行行。
+ *
+ * 顺序断言必须看**代码**：工作流里解释「为什么 registry 必须在 publish 之前
+ * 读取」的注释是正常的，但注释里的字面量不能反过来满足（或违反）顺序。
+ * @param {string} source - 工作流文本。
+ * @returns {string} 去注释文本。
+ */
+function codeOnly(source) {
+  return source.split('\n').filter(line => !line.trim().startsWith('#')).join('\n')
+}
+
+/**
+ * 找到一条可执行行的行号（0 基）。
+ *
+ * 用**行号**而不是 `indexOf` 的字符下标：`run: pnpm verify` 是
+ * `run: pnpm verify:release` 的前缀，字符下标会在移动步骤后悄悄指向另一行。
+ * @param {string[]} lines - 行数组（调用方负责先 `codeOnly`）。
+ * @param {string | ((line: string) => boolean)} matcher - 整行 trim 后的精确值，
+ *   或对整行做判定的函数。
+ * @param {string} label - 失败描述。
+ * @returns {number} 行号。
+ */
+function lineIndexOf(lines, matcher, label) {
+  const test = typeof matcher === 'function' ? matcher : line => line.trim() === matcher
+  const index = lines.findIndex(test)
+  assert.notEqual(index, -1, `${label} 的可执行行必须存在`)
+  return index
+}
+
+/**
+ * 发布门禁：每一项都必须在**任何** `npm publish` 之前执行。
+ *
+ * 顺序错了 CI **仍然全绿**——门禁跑在 publish 之后，发布已经发生，检查只是
+ * 「事后报告」。这里把 review 点名的每一类门禁都钉成显式条目，包括
+ * `pack:check` 的第二次构建之后才成立的 committed/untracked 比较、既有版本的
+ * 幂等检查、registry `dist-tags.latest` 与通道门禁。
+ *
+ * `line` 为整行 trim 后的精确值；命令嵌在赋值/`if` 里时用判定函数。
+ */
+const PUBLISH_GATES = [
+  { label: 'pnpm verify', line: 'run: pnpm verify' },
+  { label: 'pnpm pack:check', line: 'run: pnpm pack:check' },
+  { label: 'committed-lib diff', line: line => line.includes('git diff --exit-code -- lib/') },
+  { label: '未入库产物', line: line => line.includes('git ls-files --others --exclude-standard') },
+  { label: 'pnpm verify:release', line: 'run: pnpm verify:release' },
+  { label: '既有版本幂等检查', line: 'id: existing' },
+  { label: 'registry latest 查询', line: line => line.includes('npm view "${NAME}" dist-tags.latest') },
+  { label: 'publish-channel 通道门禁', line: line => line.includes('scripts/publish-channel.mjs') },
+]
+
+/**
+ * 断言 `publish.yml` 的每项门禁都在 `npm publish` 之前。
+ * @param {string} source - 工作流文本（可含注释）。
+ * @param {string} file - 失败描述里的文件名。
+ * @returns {{ lines: string[], publish: number }} 去注释后的行与 publish 行号。
+ */
+function assertGatesBeforePublish(source, file) {
+  const lines = codeOnly(source).split('\n')
+  const publish = lineIndexOf(
+    lines,
+    line => line.trim().startsWith('run: npm publish'),
+    `${file} 的 npm publish`,
+  )
+  for (const gate of PUBLISH_GATES) {
+    const index = lineIndexOf(lines, gate.line, `${file} 的 ${gate.label}`)
+    assert.ok(index < publish,
+      `${file} 的 ${gate.label} 必须在 npm publish 之前（门禁行 ${index + 1}，publish 行 ${publish + 1}）`)
+  }
+  return { lines, publish }
+}
+
+/**
+ * 变异：把某条门禁行移到 `npm publish` 之后（只用于变异自测）。
+ * @param {string} source - 工作流文本。
+ * @param {{ label: string, line: string | ((line: string) => boolean) }} gate - 门禁定义。
+ * @returns {string} 变异后的文本。
+ */
+function moveGateAfterPublish(source, gate) {
+  const lines = source.split('\n')
+  const gateIndex = lineIndexOf(lines, gate.line, `变异夹具的 ${gate.label}`)
+  const publishIndex = lineIndexOf(
+    lines,
+    line => line.trim().startsWith('run: npm publish'),
+    '变异夹具的 npm publish',
+  )
+  const [moved] = lines.splice(gateIndex, 1)
+  // 删除门禁行后，若 publish 在它后面，行号会前移一位。
+  const anchor = gateIndex < publishIndex ? publishIndex - 1 : publishIndex
+  lines.splice(anchor + 1, 0, moved)
+  return lines.join('\n')
+}
+
 test('两个工作流的每个 action 都固定到完整 40 位 SHA 并保留版本注释', () => {
   for (const file of WORKFLOWS) {
     const refs = actionRefs(read(file))
@@ -73,19 +166,47 @@ test('两个工作流的每个 action 都固定到完整 40 位 SHA 并保留版
 
 test('两个工作流都在 verify 之后运行 pack:check 与 lib 一致性门禁', () => {
   for (const file of WORKFLOWS) {
-    const source = read(file)
-    const verify = indexOrFail(source, 'run: pnpm verify', `${file} 的 pnpm verify`)
-    const release = indexOrFail(source, 'run: pnpm verify:release', `${file} 的 verify:release`)
-    const pack = indexOrFail(source, 'run: pnpm pack:check', `${file} 的 pnpm pack:check`)
+    const lines = codeOnly(read(file)).split('\n')
+    const verify = lineIndexOf(lines, 'run: pnpm verify', `${file} 的 pnpm verify`)
+    const release = lineIndexOf(lines, 'run: pnpm verify:release', `${file} 的 verify:release`)
+    const pack = lineIndexOf(lines, 'run: pnpm pack:check', `${file} 的 pnpm pack:check`)
     // `pack:check` 会重新构建；只有在那之后比较，才是在证明「构建可复现」，
     // 而不是拿一次性的生成快照当证据。
-    const diff = indexOrFail(source, 'git diff --exit-code -- lib/', `${file} 的 committed-lib diff 门禁`)
-    const untracked = indexOrFail(source, 'git ls-files --others --exclude-standard',
+    const diff = lineIndexOf(lines, line => line.includes('git diff --exit-code -- lib/'),
+      `${file} 的 committed-lib diff 门禁`)
+    const untracked = lineIndexOf(lines, line => line.includes('git ls-files --others --exclude-standard'),
       `${file} 的未入库产物门禁`)
     assert.ok(verify < pack, `${file} 必须先验证再打包自检`)
     assert.ok(verify < release, `${file} 的 verify:release 必须在 verify 之后`)
     assert.ok(pack < diff, `${file} 的 committed-lib diff 必须在第二次构建之后`)
     assert.ok(pack < untracked, `${file} 的未入库产物门禁必须在第二次构建之后`)
+  }
+})
+
+test('publish.yml 的每一项发布门禁都在 npm publish 之前', () => {
+  assertGatesBeforePublish(read('.github/workflows/publish.yml'), 'publish.yml')
+})
+
+test('registry latest 查询严格先于 publish-channel 门禁（门禁的输入来自查询结果）', () => {
+  const { lines } = assertGatesBeforePublish(read('.github/workflows/publish.yml'), 'publish.yml')
+  const latest = lineIndexOf(lines, line => line.includes('npm view "${NAME}" dist-tags.latest'),
+    'publish.yml 的 registry latest 查询')
+  const gate = lineIndexOf(lines, line => line.includes('scripts/publish-channel.mjs'),
+    'publish.yml 的 publish-channel 门禁')
+  assert.ok(latest < gate, '门禁的输入必须来自 registry 查询结果')
+})
+
+test('门禁顺序断言自身有效：任意一项后移到 publish 之后都必须失败（变异证据）', () => {
+  // 只断言「当前顺序对」是不够的：把门禁移到 publish 之后若仍然绿，说明
+  // 断言没有真正比较位置。这里对每一类门禁做一次变异，确认契约会变红。
+  const source = read('.github/workflows/publish.yml')
+  for (const gate of PUBLISH_GATES) {
+    const mutated = moveGateAfterPublish(source, gate)
+    assert.throws(
+      () => assertGatesBeforePublish(mutated, 'mutated-publish.yml'),
+      error => error.message.includes(gate.label),
+      `把 ${gate.label} 移到 npm publish 之后必须让契约变红`,
+    )
   }
 })
 

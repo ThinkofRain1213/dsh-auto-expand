@@ -18,7 +18,13 @@
  *  - `lib/` 下有未入库的产物（新产物忘了 `git add`）——`files` 规则会把它
  *    漏掉，包缺文件却全绿；
  *  - 受跟踪产物清单与 `lib/` 实际 JS/map 不一致（清单本身退化成「只要有
- *    任意文件」）。Task 6 加入 `lib/types/**` 后清单仍只看 JS 与 map。
+ *    任意文件」）。Task 6 会把 `lib/types/**` 声明加进清单，因此这里的比较
+ *    只取清单的 **JS/map 子集**：声明不是 `.js`/`.js.map`，由 Task 6 自己的
+ *    断言守住，不能塞进本清单再要求它与 JS/map 完全相等。
+ *
+ * 三条返回路径的 git 调用都带 `-c core.quotepath=false`：git 默认把非 ASCII
+ * 路径转成八进制转义（`"lib/\344\270\255..."`），失败详情于是不可读、也无法
+ * 直接 `git add`。`-c` 只作用于单次调用，不改用户全局配置。
  *
  * 所有输入都从 package.json 推导，因此改了版本号却没写 CHANGELOG 章节时，
  * 这里会失败——这正是想要的约束。
@@ -73,14 +79,33 @@ function isMain() {
 /**
  * 必须入库的构建产物（`files` 里的 `lib` 由 CI 原样发布）。
  *
- * 当前是两份 JS 与客户端 sourcemap；Task 6 加入 `lib/types/**` 后在此扩展，
- * `tests/contract-consistency.spec.mjs` 会守住清单与 `lib/` 实际产物一致。
+ * 当前是两份 JS 与客户端 sourcemap；Task 6 加入 `lib/types/**` 后在此扩展。
+ * 清单与 `lib/` 实际产物的比较只取 **JS/map 子集**（见
+ * {@link bundleArtifactsOf}），声明由 Task 6 的独立断言守住。
  */
 export const TRACKED_ARTIFACTS = [
   'lib/index.js',
   'lib/client.js',
   'lib/client.js.map',
 ]
+
+/** `lib/` 里由 bundler 产出的产物后缀（类型声明不在此列）。 */
+const BUNDLE_SUFFIXES = ['.js', '.js.map']
+
+/**
+ * 从受跟踪产物清单里取出 JS 与 sourcemap 子集（按字典序）。
+ *
+ * `TRACKED_ARTIFACTS` 将来会包含 `lib/types/**` 声明，而「清单与 `lib/`
+ * 实际产物一致」比较的对象是 bundler 产物。取子集而不是要求完全相等，
+ * 否则一条必然变红的自相矛盾契约会逼人删掉声明。
+ * @param {readonly string[]} artifacts - 受跟踪产物清单（可含类型声明）。
+ * @returns {string[]} 按字典序排序的 JS/map 子集。
+ */
+export function bundleArtifactsOf(artifacts) {
+  return [...artifacts]
+    .filter(artifact => BUNDLE_SUFFIXES.some(suffix => artifact.endsWith(suffix)))
+    .sort()
+}
 
 /**
  * 运行发布就绪性检查。
@@ -219,7 +244,9 @@ export function verifyRelease(options = {}) {
     let tracked = null
     // 用 spawnSync 而不是 execFileSync：后者在 Node 26 会把 git 的 stderr
     // 直接回显，非仓库目录下先打一行 `fatal: not a git repository` 再给失败项。
-    const listing = spawnSync('git', ['ls-files', 'lib/'], { cwd: root, encoding: 'utf8' })
+    // `-c core.quotepath=false`：非 ASCII 路径必须原样输出（见文件头注释）。
+    const listing = spawnSync('git', ['-c', 'core.quotepath=false', 'ls-files', 'lib/'],
+      { cwd: root, encoding: 'utf8' })
     if (listing.error !== undefined || listing.status !== 0) {
       const detail = listing.error?.message
         ?? (listing.stderr.trim() || `git 以退出码 ${listing.status} 结束`)
@@ -238,7 +265,8 @@ export function verifyRelease(options = {}) {
       // 发布的 tarball（来自工作区）与仓库内容（来自 index）不同。
       // 用 `git diff`（工作区 vs index）而不是 `git status`：夹具是未提交的
       // 新仓库，`status` 会把所有已 add 的文件都报成 `A`。
-      const dirty = spawnSync('git', ['diff', '--name-only', '--', 'lib/'], { cwd: root, encoding: 'utf8' })
+      const dirty = spawnSync('git', ['-c', 'core.quotepath=false', 'diff', '--name-only', '--', 'lib/'],
+        { cwd: root, encoding: 'utf8' })
       if (dirty.error !== undefined || dirty.status !== 0) {
         const detail = dirty.error?.message
           ?? (dirty.stderr.trim() || `git 以退出码 ${dirty.status} 结束`)
@@ -250,8 +278,9 @@ export function verifyRelease(options = {}) {
       }
 
       // 未入库的产物会被 `files` 规则静默漏掉：包缺文件，本地门禁全绿。
-      const untrackedListing = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--', 'lib/'],
-        { cwd: root, encoding: 'utf8' })
+      const untrackedListing = spawnSync('git', [
+        '-c', 'core.quotepath=false', 'ls-files', '--others', '--exclude-standard', '--', 'lib/',
+      ], { cwd: root, encoding: 'utf8' })
       if (untrackedListing.error !== undefined || untrackedListing.status !== 0) {
         const detail = untrackedListing.error?.message
           ?? (untrackedListing.stderr.trim() || `git 以退出码 ${untrackedListing.status} 结束`)
@@ -265,18 +294,20 @@ export function verifyRelease(options = {}) {
 
     // 清单本身必须完整：新增/删除产物时若忘了同步 TRACKED_ARTIFACTS，
     // 「逐文件 tracked」会静默退化成「只要清单里的文件在」。
+    // 只比较 JS/map 子集：清单将来含 `lib/types/**` 声明，而声明不在
+    // `lib/*.js` 的产物集合里（见 `bundleArtifactsOf`）。
     /** @type {string[] | null} */
     let actualArtifacts = null
     try {
       actualArtifacts = readdirSync(join(root, 'lib'))
-        .filter(entry => entry.endsWith('.js') || entry.endsWith('.js.map'))
+        .filter(entry => BUNDLE_SUFFIXES.some(suffix => entry.endsWith(suffix)))
         .map(entry => `lib/${entry}`)
         .sort()
     } catch (error) {
       check('lib/ 产物清单可读', false, error.message)
     }
     if (actualArtifacts !== null) {
-      const expected = [...trackedArtifacts].sort()
+      const expected = bundleArtifactsOf(trackedArtifacts)
       const same = expected.length === actualArtifacts.length
         && expected.every((artifact, index) => artifact === actualArtifacts[index])
       check('受跟踪产物清单与 lib/ 实际 JS/map 一致', same,

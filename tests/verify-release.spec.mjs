@@ -237,3 +237,71 @@ test('受跟踪产物清单必须与 lib/ 实际 JS/map 完全一致', () => {
   assert.ok(result.failures.includes('受跟踪产物清单与 lib/ 实际 JS/map 一致'),
     `清单不完整时必须失败：${JSON.stringify(result.failures)}`)
 })
+
+// ── 非 ASCII 路径（Task 5 fix round 1）────────────────────────────────
+//
+// git 默认把非 ASCII 路径转成八进制转义（`"lib/\344\270\255\346\226\207.js"`），
+// 失败详情于是不可读、也无法直接 `git add`。三条返回路径的 git 调用都必须带
+// `-c core.quotepath=false`（只作用于单次调用，不改用户全局配置）。
+
+/**
+ * 收集 `verifyRelease` 的日志行。
+ * @param {Parameters<typeof verifyRelease>[0]} options - 传给 verifyRelease 的选项。
+ * @returns {{ result: ReturnType<typeof verifyRelease>, output: string }} 结果与完整日志。
+ */
+function runWithLog(options) {
+  const lines = []
+  const result = verifyRelease({ ...options, log: message => lines.push(String(message)) })
+  return { result, output: lines.join('\n') }
+}
+
+test('未入库的非 ASCII 产物按原样报告（core.quotepath=false）', () => {
+  const root = makeFixture()
+  write(root, 'lib/未入库.js', 'export {}\n')
+  const { result, output } = runWithLog({ root })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/ 没有未入库的产物'),
+    `未入库产物必须单独报失败：${JSON.stringify(result.failures)}`)
+  assert.ok(output.includes('lib/未入库.js'),
+    `失败详情必须包含原始路径，实际：${output}`)
+  assert.doesNotMatch(output, /\\[0-7]{3}/,
+    '不得输出 git 的八进制转义路径（core.quotepath=false）')
+})
+
+test('被修改的非 ASCII 已跟踪产物按原样报告（core.quotepath=false）', () => {
+  const root = makeFixture()
+  write(root, 'lib/中文.js', 'export const a = 1\n')
+  git(['add', 'lib/中文.js'], root)
+  // 清单里同时包含它：JS/map 子集比较仍应通过（`lib/中文.js` 是 `.js`）。
+  const trackedArtifacts = [...TRACKED_ARTIFACTS, 'lib/中文.js']
+  assert.equal(verifyRelease({ root, log: quiet, trackedArtifacts }).code, 0,
+    '基线夹具必须通过')
+
+  write(root, 'lib/中文.js', 'export const a = 2\n')
+  const { result, output } = runWithLog({ root, trackedArtifacts })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/ 没有未提交的修改'),
+    `已跟踪产物被修改时必须失败：${JSON.stringify(result.failures)}`)
+  assert.ok(output.includes('lib/中文.js'),
+    `失败详情必须包含原始路径，实际：${output}`)
+  assert.doesNotMatch(output, /\\[0-7]{3}/,
+    '不得输出 git 的八进制转义路径（core.quotepath=false）')
+})
+
+// ── Task 6 前的清单契约（JS/map 子集）──────────────────────────────────
+//
+// Task 6 会把 `lib/types/**` 声明加进 TRACKED_ARTIFACTS。若这里仍要求
+// 「清单与 lib/ 的 JS/map 完全相等」，那条契约在 Task 6 落地时必然变红——
+// 声明不是 JS/map。比较必须只取清单的 JS/map **子集**，声明由 Task 6 的
+// 独立断言守住。
+
+test('受跟踪清单里的类型声明不参与 JS/map 子集比较', () => {
+  const root = makeFixture()
+  write(root, 'lib/types/index.d.ts', 'export type A = 1\n')
+  git(['add', 'lib/types/index.d.ts'], root)
+  const trackedArtifacts = [...TRACKED_ARTIFACTS, 'lib/types/index.d.ts']
+  const result = verifyRelease({ root, log: quiet, trackedArtifacts })
+  assert.deepEqual(result.failures, [],
+    `声明不在 JS/map 子集里，不应影响清单比较：${JSON.stringify(result.failures)}`)
+  assert.equal(result.code, 0)
+})

@@ -188,18 +188,36 @@ jobs:
           set -euo pipefail
           NAME="$(node -p "require('./package.json').name")"
           VERSION="$(node -p "require('./package.json').version")"
+          # stderr 单独落盘：`2>&1` 会把 npm 的警告（例如新版提示）并入版本号，
+          # 门禁于是读到一个「看起来像版本」的垃圾串。`--json` 让 stdout 只有
+          # 一种确定形态（带引号的 JSON 字符串），解析器不必猜人类可读格式。
+          STDERR_FILE="$(mktemp)"
+          trap 'rm -f "$STDERR_FILE"' EXIT
           set +e
-          LATEST="$(npm view "${NAME}" dist-tags.latest 2>&1)"
+          LATEST_JSON="$(npm view "${NAME}" dist-tags.latest --json 2>"$STDERR_FILE")"
           STATUS=$?
           set -e
           if [ "$STATUS" -ne 0 ]; then
             # 从未发布过的包没有 dist-tags：E404 是「首发」，空 latest 允许稳定版首发。
-            if grep -q 'E404' <<<"$LATEST"; then
+            if grep -q 'E404' "$STDERR_FILE"; then
               LATEST=''
             else
-              printf '%s\n' "$LATEST" >&2
+              # 其它失败（网络/权限/registry 5xx）判断不了，必须终止而不是当首发。
+              cat "$STDERR_FILE" >&2
               exit "$STATUS"
             fi
+          else
+            # `npm view --json` 输出 `"1.0.0"`（含引号）；空输出同样是「没有 latest」。
+            LATEST="$(node -e '
+              const raw = process.argv[1]
+              if (raw.trim() === "") { process.stdout.write(""); process.exit(0) }
+              const value = JSON.parse(raw)
+              if (typeof value !== "string") {
+                console.error(`dist-tags.latest 必须是字符串：${raw}`)
+                process.exit(1)
+              }
+              process.stdout.write(value)
+            ' "$LATEST_JSON")"
           fi
           TAG="$(node scripts/publish-channel.mjs "$VERSION" "$LATEST")"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

@@ -14,13 +14,20 @@
  *
  * ## 为什么手写而不安装对应包
  *
- * `@deepseek-ai/dsh-client-ui-settings`（`configForms`）与
- * `@deepseek-ai/dsh-client-ui-plugin-manager`（`plugins.bundle.config` 槽位）
- * 的依赖树很大，而本插件只用到一个 `get()` 和一个槽位类型。
+ * `@deepseek-ai/dsh-client-ui-settings`（`configForms`）的依赖树很大，而本
+ * 插件只用到一个 `get()`。设置表单类型与 `LocaleService.register(ns, dicts)`
+ * 都只镜像本插件实际消费的成员，避免把整棵客户端依赖树带进类型检查。
  *
- * **维护要点**：权威定义位置
- *  - `ui-settings/src/client/config-form.ts`（`ConfigForms.get`）
- *  - `ui-plugin-manager/src/client/slot-contract.ts`（`plugins.bundle.config`）
+ * **维护要点**：权威定义位置（与 `scripts/upstream-manifest.mjs` 的
+ * `client-services.d.ts` 条目一一对应）
+ *  - `ui-settings/src/client/config-form-types.ts`（`ConfigFormSnapshot` /
+ *    `ConfigForm`）
+ *  - `ui-settings/src/client/config-form.ts`（`ConfigForms` 服务）
+ *  - `locale/src/client/index.ts`（`LocaleRuntime.register` 的 `(ns, dicts)`
+ *    重载）
+ *
+ * 本文件**没有**镜像 `ui-plugin-manager` 的 `slot-contract.ts`：槽位契约由
+ * `slot-declarations.ts` 另行登记。
  */
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 

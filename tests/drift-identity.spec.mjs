@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   PACKAGES, PACKAGE_ALIASES, compareIdentities, compareRecordPackages,
-  normalizeSource, resolveSource,
+  countIdentityIssues, normalizeSource, resolveSource, validateManifestEntries,
 } from '../scripts/upstream-manifest.mjs'
 
 /** 构造一条清单条目。 */
@@ -47,13 +47,15 @@ test('normalizeSource 解析包短名与源码根内相对路径', () => {
   assert.equal(normalized.source, 'ui-chat:chat/ChatFlow.tsx')
 })
 
-test('normalizeSource 接受新增的五个依赖包短名', () => {
+test('normalizeSource 接受新增的官方依赖包短名', () => {
   const expected = {
     'ui-tool': '@deepseek-ai/dsh-client-ui-tool',
     'ui-slots': '@deepseek-ai/dsh-client-ui-slots',
     'ui-settings': '@deepseek-ai/dsh-client-ui-settings',
     'ui-plugin-manager': '@deepseek-ai/dsh-client-ui-plugin-manager',
     'ui-primitives': '@deepseek-ai/dsh-client-ui-primitives',
+    // `LocaleService.register(ns, dicts)` 的真实上游声明在 locale 包。
+    locale: '@deepseek-ai/dsh-client-locale',
   }
   for (const [alias, pkg] of Object.entries(expected)) {
     assert.equal(normalizeSource(`${alias}:index.ts`).package, pkg)
@@ -74,7 +76,23 @@ test('normalizeSource 拒绝没有冒号的来源', () => {
 test('normalizeSource 拒绝空包短名与空路径', () => {
   assert.throws(() => normalizeSource(':chat/ChatFlow.tsx'), /包短名为空/)
   assert.throws(() => normalizeSource('ui-chat:'), /路径为空/)
-  assert.throws(() => normalizeSource('ui-chat: . '), /路径为空/)
+  assert.throws(() => normalizeSource('ui-chat:.'), /路径为空/)
+})
+
+test('normalizeSource 拒绝首尾空白而不是静默规范化', () => {
+  // 首尾空白会让「同一来源」出现两种写法，身份比较与哈希定位都会失真。
+  // 策略：受控拒绝（内部空格仍允许，文件名可能包含空格）。
+  for (const source of [
+    ' ui-chat:chat/ChatFlow.tsx',
+    'ui-chat:chat/ChatFlow.tsx ',
+    '\tui-chat:chat/ChatFlow.tsx',
+    'ui-chat :chat/ChatFlow.tsx',
+    'ui-chat: chat/ChatFlow.tsx',
+    'ui-chat:chat/ChatFlow.tsx\n',
+  ]) {
+    assert.throws(() => normalizeSource(source), /首尾空白/, `应拒绝首尾空白：${JSON.stringify(source)}`)
+  }
+  assert.equal(normalizeSource('ui-chat:chat/my file.tsx').source, 'ui-chat:chat/my file.tsx')
 })
 
 test('normalizeSource 拒绝未知包短名', () => {
@@ -127,6 +145,36 @@ test('resolveSource 拼接到包的 sourceRoot 之下', () => {
   assert.match(resolved.path, /(?:^|[\\/])checkout[\\/]packages[\\/]client[\\/]ui-primitives[\\/]src[\\/]settings-form[\\/]fields\.module\.css$/)
 })
 
+test('locale 来源解析到 locale 包的 client/index.ts', () => {
+  const resolved = resolveSource('locale:index.ts', '/checkout')
+  assert.equal(resolved.alias, 'locale')
+  assert.equal(resolved.pkg, '@deepseek-ai/dsh-client-locale')
+  assert.equal(resolved.sourceRoot, 'packages/client/locale/src/client')
+  assert.equal(resolved.source, 'locale:index.ts')
+  // 上游 `LocaleRuntime.register`（含 `(ns, dicts)` 重载）就在这个文件里。
+  assert.match(resolved.path, /(?:^|[\\/])checkout[\\/]packages[\\/]client[\\/]locale[\\/]src[\\/]client[\\/]index\.ts$/)
+})
+
+// ── validateManifestEntries：清单非法来源受控聚合 ───────────────────────
+
+test('validateManifestEntries 聚合非法来源而不是抛栈', () => {
+  const result = validateManifestEntries([
+    entry('ok.ts', ['ui-chat:chat/ChatFlow.tsx']),
+    entry('bad.ts', ['ui-chatchat/ChatFlow.tsx']),
+    entry('missing.ts', []),
+    entry('whitespace.ts', [' ui-chat:chat/ChatFlow.tsx']),
+  ])
+  assert.deepEqual(result.invalid.map(item => item.local), ['bad.ts', 'missing.ts', 'whitespace.ts'])
+  assert.match(result.invalid[0].reason, /来源格式错误/)
+  assert.match(result.invalid[1].reason, /没有上游来源/)
+  assert.match(result.invalid[2].reason, /首尾空白/)
+})
+
+test('validateManifestEntries 全部合法时没有任何问题', () => {
+  const result = validateManifestEntries([entry('ok.ts', ['ui-chat:chat/ChatFlow.tsx'])])
+  assert.deepEqual(result.invalid, [])
+})
+
 // ── compareIdentities：local + kind + sources ───────────────────────────
 
 test('compareIdentities 完整一致时没有任何差异', () => {
@@ -139,6 +187,7 @@ test('compareIdentities 完整一致时没有任何差异', () => {
   assert.deepEqual(result.orphaned, [])
   assert.deepEqual(result.changed, [])
   assert.deepEqual(result.invalidSources, [])
+  assert.deepEqual(result.duplicates, [])
 })
 
 test('compareIdentities 仅 kind 变化也必须报告', () => {
@@ -211,6 +260,54 @@ test('compareIdentities 记录行缺少 sources 时按空来源报告', () => {
   assert.equal(result.changed.length, 1)
   assert.deepEqual(result.changed[0].reasons, ['sources'])
   assert.deepEqual(result.changed[0].recordedSources, [])
+})
+
+test('compareIdentities 记录里重复的 local 行必须报告而不是静默折叠', () => {
+  const entries = [entry('a.ts', ['ui-chat:chat/ChatFlow.tsx'])]
+  const result = compareIdentities(entries, [
+    recordFile('a.ts', ['ui-chat:chat/ChatFlow.tsx']),
+    recordFile('a.ts', ['ui-chat:chat/ChatView.tsx']),
+  ])
+  assert.deepEqual(result.duplicates, [{ side: 'record', local: 'a.ts' }])
+  // 重复行本身已让身份不可信；比较以第一行为准，不再叠加 changed 噪声。
+  assert.deepEqual(result.changed, [])
+})
+
+test('compareIdentities 完全相同的重复记录行也算重复', () => {
+  const entries = [entry('a.ts', ['ui-chat:chat/ChatFlow.tsx'])]
+  const row = recordFile('a.ts', ['ui-chat:chat/ChatFlow.tsx'])
+  const result = compareIdentities(entries, [row, row])
+  assert.deepEqual(result.duplicates, [{ side: 'record', local: 'a.ts' }])
+  assert.deepEqual(result.changed, [])
+})
+
+test('compareIdentities 清单里重复的 local 条目必须报告', () => {
+  const entries = [
+    entry('a.ts', ['ui-chat:chat/ChatFlow.tsx']),
+    entry('a.ts', ['ui-chat:chat/ChatFlow.tsx']),
+  ]
+  const result = compareIdentities(entries, [recordFile('a.ts', ['ui-chat:chat/ChatFlow.tsx'])])
+  assert.deepEqual(result.duplicates, [{ side: 'manifest', local: 'a.ts' }])
+})
+
+test('countIdentityIssues 同一个 local 只计一次', () => {
+  const identity = {
+    notRecorded: ['a.ts'],
+    orphaned: [],
+    changed: [{ local: 'a.ts' }],
+    invalidSources: [{ local: 'a.ts', source: 'x', reason: 'y' }],
+    duplicates: [{ side: 'record', local: 'a.ts' }],
+  }
+  assert.equal(countIdentityIssues(identity), 1,
+    '同一个 local 同时命中未记录/身份不一致/非法来源/重复时只应计一次')
+  assert.equal(countIdentityIssues({
+    notRecorded: ['a.ts', 'b.ts'],
+    orphaned: ['c.ts'],
+    changed: [],
+    invalidSources: [],
+    duplicates: [],
+  }), 3)
+  assert.equal(countIdentityIssues({}), 0)
 })
 
 // ── compareRecordPackages：记录包完整性 ─────────────────────────────────

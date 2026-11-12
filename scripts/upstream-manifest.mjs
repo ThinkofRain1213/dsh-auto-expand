@@ -66,6 +66,13 @@ export const PACKAGES = {
     version: '0.2.2-rc.1',
     sourceRoot: 'packages/client/ui-primitives/src',
   },
+  // `client-services.d.ts` 镜像的 `LocaleService.register(ns, dicts)` 上游声明。
+  // 它不是 ui-settings 的一部分：真实实现在 locale 包的 client/index.ts
+  // （`LocaleRuntime.register` 的两个重载）。
+  '@deepseek-ai/dsh-client-locale': {
+    version: '0.2.2-rc.1',
+    sourceRoot: 'packages/client/locale/src/client',
+  },
 }
 
 /** 记录的上游 commit（= 克隆时对照的 checkout HEAD）。 */
@@ -239,20 +246,25 @@ export const ENTRIES = [
   },
   {
     // 只镜像 `ConfigForms.get` 与 `ConfigForm`/`ConfigFormSnapshot` 的
-    // 最小字段，避免拖入整棵 ui-settings 依赖树。
+    // 最小字段，避免拖入整棵 ui-settings 依赖树；`LocaleService.register` 的
+    // 声明来自 locale 包（不是 ui-settings，也不是 ui-plugin-manager 的
+    // slot-contract.ts——本文件没有镜像后者的任何类型）。
     local: 'src/client/contract/client-services.d.ts',
     sources: [
       'ui-settings:config-form-types.ts',
       'ui-settings:config-form.ts',
-      'ui-plugin-manager:slot-contract.ts',
+      'locale:index.ts',
     ],
     kind: 'partial',
   },
   {
-    // 官方 `ToolCallTree` 原样渲染在包裹层里，只覆盖 `useDisclosure` 与
-    // `inspectCall` 两个 prop；props 形状与 memo 依赖来自官方组件。
+    // 官方 `ToolCallTree` 原样渲染在包裹层里：读取 `props.node`、覆盖
+    // `useDisclosure` 与 `inspectCall` 两个 prop，其余原样透传。memo 依赖
+    // （`useDisclosure` 进 `useMemo`）来自 ToolCallTree.tsx；`ToolTreeProps`
+    // 的字段形状（`node`/`inspectCall`/`useDisclosure`）声明在
+    // ui-tool 的 contract/slots.ts。
     local: 'src/client/tool/AutoToolCallTree.tsx',
-    sources: ['ui-tool:tool/ToolCallTree.tsx'],
+    sources: ['ui-tool:tool/ToolCallTree.tsx', 'ui-tool:contract/slots.ts'],
     kind: 'partial',
   },
   {
@@ -305,6 +317,7 @@ export const PACKAGE_ALIASES = {
   'ui-settings': '@deepseek-ai/dsh-client-ui-settings',
   'ui-plugin-manager': '@deepseek-ai/dsh-client-ui-plugin-manager',
   'ui-primitives': '@deepseek-ai/dsh-client-ui-primitives',
+  locale: '@deepseek-ai/dsh-client-locale',
 }
 
 /**
@@ -317,6 +330,8 @@ export const PACKAGE_ALIASES = {
  *  - 非字符串 / 缺冒号 / 空短名 / 空路径；
  *  - 未知短名（包括 `__proto__`、`constructor` 等原型键——用 `Object.hasOwn`，
  *    绝不走原型链查找）；
+ *  - 首尾空白（绝不静默 `trim()`：同一条来源若有两种写法，身份比较会假阴性、
+ *    哈希定位也可能指错文件。内部空格仍允许——文件名可以含空格）；
  *  - 绝对路径（`/…`、`C:\…`、`\\server\…`）；
  *  - `..` 路径段（防止逃出源码根）；
  *  - 路径内的冒号（Windows 上非法，且会与来源分隔符混淆）。
@@ -329,13 +344,20 @@ export function normalizeSource(source) {
   if (typeof source !== 'string') {
     throw new TypeError(`来源必须是字符串：${String(source)}`)
   }
+  if (source !== source.trim()) {
+    throw new Error(`来源格式错误（不能包含首尾空白）：${JSON.stringify(source)}`)
+  }
   const separator = source.indexOf(':')
   if (separator === -1) {
     throw new Error(`来源格式错误（应为 <包短名>:<路径>）：${source}`)
   }
-  const alias = source.slice(0, separator).trim()
-  if (alias === '') {
+  // 不 trim：短名与路径各自的首尾空白都必须拒绝，而不是在拼接处吞掉。
+  const alias = source.slice(0, separator)
+  if (alias.trim() === '') {
     throw new Error(`来源格式错误（包短名为空）：${source}`)
+  }
+  if (alias !== alias.trim()) {
+    throw new Error(`来源格式错误（短名不能包含首尾空白）：${JSON.stringify(source)}`)
   }
   if (!Object.hasOwn(PACKAGE_ALIASES, alias)) {
     throw new Error(`未知的包短名：${alias}`)
@@ -349,7 +371,11 @@ export function normalizeSource(source) {
     throw new Error(`包 ${pkg} 的 sourceRoot 不合法：${String(sourceRoot)}`)
   }
 
-  const unix = source.slice(separator + 1).replace(/\\/g, '/').trim()
+  const raw = source.slice(separator + 1)
+  if (raw !== raw.trim()) {
+    throw new Error(`来源格式错误（路径不能包含首尾空白）：${JSON.stringify(source)}`)
+  }
+  const unix = raw.replace(/\\/g, '/')
   if (unix === '') {
     throw new Error(`来源格式错误（路径为空）：${source}`)
   }
@@ -414,6 +440,28 @@ function sameSources(left, right) {
 }
 
 /**
+ * 预检清单条目的来源是否合法。
+ *
+ * `compareIdentities` 对清单是**编程输入**：非法来源直接抛错。但脚本入口不
+ * 应该把原始堆栈甩给用户——`check-drift` 先调用本函数，把非法条目聚合成受控
+ * 报告后以约定退出码结束。
+ * @param entries - 清单条目（`ENTRIES`）。
+ * @returns `invalid`：每条非法条目的本地路径与中文原因。
+ */
+export function validateManifestEntries(entries) {
+  const invalid = []
+  for (const entry of entries ?? []) {
+    const local = typeof entry?.local === 'string' && entry.local !== '' ? entry.local : '(未知)'
+    try {
+      canonicalSources(entry?.sources, `清单 ${local} `)
+    } catch (error) {
+      invalid.push({ local, reason: error.message })
+    }
+  }
+  return { invalid }
+}
+
+/**
  * 比较清单与记录的**完整来源身份**。
  *
  * 只比对 `local` 会漏掉三类漂移：只改了来源路径、只改了 kind、或者增删了
@@ -421,9 +469,12 @@ function sameSources(left, right) {
  *
  * 清单是编程输入：非法来源直接抛错。记录是外部数据：非法来源受控收集到
  * `invalidSources`，同时把该条目计入 `changed`（身份已不可信）。
+ *
+ * 同一侧出现重复 `local` 时**不能静默折叠**（`new Map` 会保留最后一条，
+ * 让重复行看起来像一条）：重复项进入 `duplicates`，比较以第一条为准。
  * @param entries - 清单条目（`ENTRIES`）。
  * @param recordFiles - 记录里的文件行（`record.files`）。
- * @returns `notRecorded`、`orphaned`、`changed`、`invalidSources`。
+ * @returns `notRecorded`、`orphaned`、`changed`、`invalidSources`、`duplicates`。
  */
 export function compareIdentities(entries, recordFiles) {
   const expected = entries.map(entry => ({
@@ -446,8 +497,26 @@ export function compareIdentities(entries, recordFiles) {
     return { local: file?.local, kind: file?.kind, sources, invalid }
   })
 
-  const expectedByLocal = new Map(expected.map(entry => [entry.local, entry]))
-  const recordsByLocal = new Map(records.map(record => [record.local, record]))
+  /** 同一侧的重复 `local`（清单或记录）；同一个 local 只报一次。 */
+  const duplicates = []
+  const duplicateSeen = new Set()
+  const pushDuplicate = (side, local) => {
+    const key = `${side}\u0000${String(local)}`
+    if (duplicateSeen.has(key)) return
+    duplicateSeen.add(key)
+    duplicates.push({ side, local })
+  }
+
+  const expectedByLocal = new Map()
+  for (const entry of expected) {
+    if (expectedByLocal.has(entry.local)) pushDuplicate('manifest', entry.local)
+    else expectedByLocal.set(entry.local, entry)
+  }
+  const recordsByLocal = new Map()
+  for (const record of records) {
+    if (recordsByLocal.has(record.local)) pushDuplicate('record', record.local)
+    else recordsByLocal.set(record.local, record)
+  }
 
   const notRecorded = expected
     .filter(entry => !recordsByLocal.has(entry.local))
@@ -481,7 +550,26 @@ export function compareIdentities(entries, recordFiles) {
     })
   }
 
-  return { notRecorded, orphaned, changed, invalidSources }
+  return { notRecorded, orphaned, changed, invalidSources, duplicates }
+}
+
+/**
+ * 统计身份不一致涉及的**唯一本地文件数**。
+ *
+ * 同一个 `local` 可能同时命中 `notRecorded` / `changed` / `invalidSources` /
+ * `duplicates`（例如一条记录行的来源格式非法时，它既进入 `changed` 又进入
+ * `invalidSources`）。逐类相加会把同一个文件重复计数，让报告数字虚高。
+ * @param identity - `compareIdentities` 的结果。
+ * @returns 去重后的本地文件数。
+ */
+export function countIdentityIssues(identity) {
+  const locals = new Set()
+  for (const local of identity?.notRecorded ?? []) locals.add(local)
+  for (const local of identity?.orphaned ?? []) locals.add(local)
+  for (const item of identity?.changed ?? []) locals.add(item.local)
+  for (const item of identity?.invalidSources ?? []) locals.add(item.local)
+  for (const item of identity?.duplicates ?? []) locals.add(item.local)
+  return locals.size
 }
 
 /**

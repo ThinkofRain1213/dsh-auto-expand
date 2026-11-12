@@ -20,13 +20,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { test } from 'node:test'
 import {
-  ENTRIES, PACKAGES, PACKAGE_ALIASES, normalizeSource,
+  ENTRIES, PACKAGES, PACKAGE_ALIASES, normalizeSource, resolveSource,
 } from '../scripts/upstream-manifest.mjs'
-import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
+import { PROJECT_ROOT, resolveCheckout } from '../scripts/upstream-io.mjs'
 
 /** 插件实际依赖、必须有来源登记的包短名。 */
 const REQUIRED_PACKAGES = [
   'ui-tool', 'ui-slots', 'ui-settings', 'ui-plugin-manager', 'ui-primitives',
+  // `LocaleService.register(ns, dicts)` 的真实声明在 locale 包；漏登记时
+  // 上游改签名不会进入漂移检测。
+  'locale',
 ]
 
 /** 必须在扫描结果里出现的代表性克隆文件（防止检测逻辑空转）。 */
@@ -151,7 +154,7 @@ test('清单引用的包都在 PACKAGES 里声明了版本与源码根', () => {
   }
 })
 
-test('插件实际依赖的五个包都有来源登记', () => {
+test('插件实际依赖的官方包都有来源登记', () => {
   const referenced = new Set(ENTRIES.flatMap(entry => entry.sources.map(source => normalizeSource(source).alias)))
   for (const alias of REQUIRED_PACKAGES) {
     assert.ok(Object.hasOwn(PACKAGE_ALIASES, alias), `PACKAGE_ALIASES 缺少 ${alias}`)
@@ -168,6 +171,51 @@ test('slot-declarations.ts 已登记为 ui-plugin-manager 的部分来源', () =
   const sources = new Set(declared.sources.map(source => normalizeSource(source).source))
   assert.ok(sources.has('ui-plugin-manager:slot-contract.ts'),
     `slot-declarations.ts 必须以 ui-plugin-manager:slot-contract.ts 为来源，实际：${[...sources].join(', ')}`)
+})
+
+test('client-services.d.ts 只登记真实镜像的上游来源', () => {
+  const entry = ENTRIES.find(item => item.local === 'src/client/contract/client-services.d.ts')
+  assert.ok(entry !== undefined, 'client-services.d.ts 必须登记来源')
+  assert.equal(entry.kind, 'partial')
+  const sources = new Set(entry.sources.map(source => normalizeSource(source).source))
+  assert.deepEqual([...sources].sort(), [
+    // `ConfigFormSnapshot` / `ConfigForm` 声明在 config-form-types.ts。
+    'locale:index.ts',
+    // `ConfigForms` 服务声明在 config-form.ts。
+    'ui-settings:config-form-types.ts',
+    'ui-settings:config-form.ts',
+  ])
+  // 本文件没有镜像 slot-contract.ts 的任何类型（槽位契约由
+  // slot-declarations.ts 另行登记），多记会让该上游文件的变化误报。
+  assert.ok(!sources.has('ui-plugin-manager:slot-contract.ts'),
+    'client-services.d.ts 没有镜像 slot-contract.ts 的任何类型，不得登记该来源')
+})
+
+test('AutoToolCallTree.tsx 的来源与真实 props 消费一致', () => {
+  const entry = ENTRIES.find(item => item.local === 'src/client/tool/AutoToolCallTree.tsx')
+  assert.ok(entry !== undefined, 'AutoToolCallTree.tsx 必须登记来源')
+  assert.equal(entry.kind, 'partial')
+  const sources = new Set(entry.sources.map(source => normalizeSource(source).source))
+  // 渲染包裹：官方 `ToolCallTree` 原样渲染在包裹层里（memo 依赖、node 透传）。
+  assert.ok(sources.has('ui-tool:tool/ToolCallTree.tsx'))
+  // `ToolTreeProps`（`node` / `inspectCall` / `useDisclosure` 的字段名）声明在
+  // ui-tool 的 contract/slots.ts；只读 props 的包裹层同样依赖这份形状。
+  assert.ok(sources.has('ui-tool:contract/slots.ts'),
+    `AutoToolCallTree.tsx 依赖 ToolTreeProps 的字段形状，实际来源：${[...sources].join(', ')}`)
+})
+
+test('locale 来源在上游快照里确实声明 LocaleService.register', t => {
+  const checkout = resolveCheckout([])
+  if (checkout === null) {
+    t.skip('找不到上游 checkout（DSH_SOURCE_CHECKOUT 未设置且无同级 checkout）')
+    return
+  }
+  const resolved = resolveSource('locale:index.ts', checkout)
+  assert.ok(existsSync(resolved.path), `locale 来源不存在：${resolved.path}`)
+  const text = readFileSync(resolved.path, 'utf8')
+  assert.match(text, /export class LocaleRuntime/, 'locale 服务实现应声明 LocaleRuntime')
+  assert.match(text, /register\(ns: string, localeOrDicts: string \| Record<string, LocaleDict>, dict\?: LocaleDict\)/,
+    'LocaleRuntime.register(ns, dicts) 重载应存在于该来源')
 })
 
 test('清单本地路径必须是项目内相对路径', () => {

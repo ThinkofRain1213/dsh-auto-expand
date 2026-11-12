@@ -16,15 +16,20 @@
  *
  * ## 所有读取失败都显式聚合
  *
- * 记录的包缺项/孤儿、live 版本不可读、来源格式非法、文件不可读、哈希格式
- * 错误，都进入报告而不是静默跳过或崩溃。退出码保持既有契约：
- * 0 = 无漂移；1 = 有漂移；2 = 找不到上游 checkout 或还没有记录。
+ * 记录的包缺项/孤儿、live 版本不可读、来源格式非法、重复的本地文件、文件
+ * 不可读、哈希格式错误，都进入报告而不是静默跳过或崩溃。清单自身的非法来源
+ * 先经 `validateManifestEntries` 聚合成受控报告（exit 1），不会甩出原始堆栈。
+ * 退出码保持既有契约：0 = 无漂移；1 = 有漂移；2 = 找不到上游 checkout 或还
+ * 没有记录。
  *
  * 用法：
  *   pnpm drift                               # 自动定位 ../deepseek-harness
  *   pnpm drift -- --upstream <path>          # 指定 checkout
  */
-import { PACKAGES, ENTRIES, compareIdentities, compareRecordPackages, resolveSource } from './upstream-manifest.mjs'
+import {
+  PACKAGES, ENTRIES, compareIdentities, compareRecordPackages, countIdentityIssues,
+  resolveSource, validateManifestEntries,
+} from './upstream-manifest.mjs'
 import {
   hashFile, readHeadCommit, readPackageVersion, readRecord, resolveCheckout,
 } from './upstream-io.mjs'
@@ -51,6 +56,15 @@ console.log(`HEAD          : ${head ?? '(未知)'}`)
 console.log(`记录时 HEAD   : ${record.commit ?? '(未知)'}`)
 if (head !== null && record.commit !== null && record.commit !== undefined && head !== record.commit) {
   console.log('注意：checkout HEAD 与记录时不同，下面逐文件比对才是准确结论。')
+}
+
+// ── 清单预检：非法来源必须是受控报告，不能甩出原始堆栈 ─────────────────
+const manifestIssues = validateManifestEntries(ENTRIES)
+if (manifestIssues.invalid.length > 0) {
+  console.log('❌ 清单里有非法的上游来源（漂移检测无法进行）：')
+  for (const item of manifestIssues.invalid) console.log(`   ${item.local}（${item.reason}）`)
+  console.log('修正 scripts/upstream-manifest.mjs 后重试。')
+  process.exit(1)
 }
 
 // ── 清单与记录的完整身份（local + kind + sources）──────────────────────
@@ -124,6 +138,7 @@ const staleRecord = identity.notRecorded.length > 0
   || identity.orphaned.length > 0
   || identity.changed.length > 0
   || identity.invalidSources.length > 0
+  || identity.duplicates.length > 0
   || packages.missing.length > 0
   || packages.orphaned.length > 0
   || packages.stale.length > 0
@@ -155,6 +170,13 @@ if (identity.changed.length > 0) {
 if (identity.invalidSources.length > 0) {
   // 逐条原因在下面的 `unreadable` 报告里；这里只说明记录身份已不可信。
   console.log(`❌ 记录里有 ${identity.invalidSources.length} 条来源格式非法（身份比较判定为不一致）。`)
+}
+if (identity.duplicates.length > 0) {
+  // 重复行不能静默折叠：`new Map` 只保留最后一条时，重复条目会看起来像一条。
+  console.log('❌ 清单或记录里出现重复的本地文件（身份无法唯一定位）：')
+  for (const item of identity.duplicates) {
+    console.log(`   ${item.local}（${item.side === 'manifest' ? '清单' : '记录'}）`)
+  }
 }
 if (packages.missing.length > 0) {
   console.log('❌ 清单声明的包未被记录（漂移检测会漏掉它们的版本）：')
@@ -199,9 +221,9 @@ if (drifted.length > 0) {
 console.log('')
 console.log(`共 ${drifted.length + deleted.length + unreadable.length} 处内容漂移 / ${total} 个来源。`)
 if (staleRecord) {
-  const identityIssues = identity.notRecorded.length + identity.orphaned.length
-    + identity.changed.length + identity.invalidSources.length
-  console.log(`另有 ${identityIssues} 处清单与记录身份不一致。`)
+  // 同一个 local 可能同时命中多类问题（例如非法来源既进 changed 又进
+  // invalidSources）；逐类相加会重复计数，这里按唯一本地文件统计。
+  console.log(`另有 ${countIdentityIssues(identity)} 处清单与记录身份不一致。`)
 }
 console.log('处理完并确认克隆已对齐后，运行 `pnpm drift:record` 刷新记录。')
 

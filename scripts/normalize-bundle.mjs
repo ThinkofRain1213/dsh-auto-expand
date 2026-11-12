@@ -44,6 +44,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 /** 项目根目录（本文件在 `scripts/` 下）。 */
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -152,56 +153,81 @@ export function normalizeSourceMap(text, options = {}) {
  * 只规范化 JS 文本**注释**里的 pnpm 虚拟 store 路径。
  *
  * 必须做词法级扫描而不是全局 replace：字符串字面量（尤其是模板字符串）里的
- * 同名路径属于可执行代码，替换会改变运行时行为。正则字面量与除号的区分
- * 故意不做——本仓库的客户端产物是 rolldown 生成的 CJS，不含需要区分的
- * 正则/除号歧义；一旦出现，最坏结果是少规范化一条注释，构建仍然确定。
+ * 同名路径属于可执行代码，替换会改变运行时行为。
+ *
+ * ## 为什么用 TypeScript 解析器而不是手写词法器
+ *
+ * 旧实现（以及任何「遇到引号就开始字符串」的手写词法器）无法区分**正则字面量
+ * 与除号**：`const re = /'/;` 里的 `'` 会被当作字符串起点，随后那个字符串里
+ * 的 `//` 又会被当作行注释——最坏结果不是「少规范化一条注释」，而是**改坏
+ * 可执行字符串**。转义引号、字符类里的斜杠、嵌套模板都会扩大这个错误窗口。
+ *
+ * 这里用已安装的 TypeScript 解析器收集**真实注释范围**：正则/字符串/模板
+ * 内部的 `//` 永远不会出现在范围里，因此替换不可能碰到可执行代码。解析失败
+ * （语法不完整的输入）时原样返回——「只允许注释变化」，失败必须关闭。
  * @param {string} source - `lib/client.js` 原文。
  * @returns {string} 只改动注释后的文本。
  */
 export function normalizeComments(source) {
-  let result = ''
-  let index = 0
-  while (index < source.length) {
-    const char = source[index]
-    const next = source[index + 1]
-    // 行注释：一直吃到换行（不含换行）。
-    if (char === '/' && next === '/') {
-      const end = source.indexOf('\n', index)
-      const stop = end === -1 ? source.length : end
-      result += source.slice(index, stop).replace(PNPM_STORE, 'node_modules/')
-      index = stop
-      continue
-    }
-    // 块注释：一直吃到闭合的 `*/`。
-    if (char === '/' && next === '*') {
-      const end = source.indexOf('*/', index + 2)
-      const stop = end === -1 ? source.length : end + 2
-      result += source.slice(index, stop).replace(PNPM_STORE, 'node_modules/')
-      index = stop
-      continue
-    }
-    // 字符串字面量：原样复制（含转义），不碰其中的路径。
-    if (char === '"' || char === "'" || char === '`') {
-      let cursor = index + 1
-      while (cursor < source.length) {
-        if (source[cursor] === '\\') {
-          cursor += 2
-          continue
-        }
-        if (source[cursor] === char) {
-          cursor += 1
-          break
-        }
-        cursor += 1
-      }
-      result += source.slice(index, cursor)
-      index = cursor
-      continue
-    }
-    result += char
-    index += 1
+  let ranges
+  try {
+    ranges = collectCommentRanges(source)
+  } catch {
+    // 解析失败时原样返回：规范化可以少做一次，但绝不允许改坏可执行代码。
+    return source
   }
-  return result
+
+  let result = ''
+  let copied = 0
+  for (const range of ranges) {
+    result += source.slice(copied, range.pos)
+    result += source.slice(range.pos, range.end).replace(PNPM_STORE, 'node_modules/')
+    copied = range.end
+  }
+  return result + source.slice(copied)
+}
+
+/**
+ * 收集源码里**真实注释**的范围（升序、去重）。
+ *
+ * 遍历完整语法树（含 token，`getChildren` 会返回它们）并取每个节点的前导/尾随
+ * 注释：注释在词法上属于**下一个** token 的前导 trivia，因此中缀位置的注释
+ * （函数实参中间的块注释）也能被覆盖；文件末尾的注释单独从 `source.length` 补一次。
+ * @param {string} source - 原文。
+ * @returns {{ pos: number, end: number }[]} 注释范围。
+ */
+function collectCommentRanges(source) {
+  const file = ts.createSourceFile(
+    'client.js', source, ts.ScriptTarget.Latest,
+    // 需要 parent 信息，`getChildren` 才能区分 token 与节点。
+    true, ts.ScriptKind.JS,
+  )
+  /** 用 `pos:end` 去重：同一个注释可能既是前一个节点的尾随、又是后一个节点的前导。 */
+  const seen = new Map()
+
+  /**
+   * 记录一批注释范围。
+   * @param {readonly { pos: number, end: number }[] | undefined} comments - 范围。
+   */
+  const add = (comments) => {
+    for (const comment of comments ?? []) seen.set(`${comment.pos}:${comment.end}`, comment)
+  }
+
+  /**
+   * 深度遍历（含 token）。
+   * @param {import('typescript').Node} node - 当前节点。
+   */
+  const visit = (node) => {
+    add(ts.getLeadingCommentRanges(source, node.getFullStart()))
+    add(ts.getTrailingCommentRanges(source, node.getEnd()))
+    for (const child of node.getChildren(file)) visit(child)
+  }
+  visit(file)
+  // 文件末尾（最后一个 token 之后）的注释不属于任何节点。
+  add(ts.getLeadingCommentRanges(source, source.length))
+  add(ts.getTrailingCommentRanges(source, source.length))
+
+  return [...seen.values()].sort((left, right) => left.pos - right.pos)
 }
 
 /**

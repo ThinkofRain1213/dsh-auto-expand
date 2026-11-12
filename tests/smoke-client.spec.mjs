@@ -17,6 +17,7 @@
  * 受控 bundle 做变异测试，证明 smoke **不是**空转。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -28,6 +29,7 @@ import {
   isMain,
   loadClientBundle,
   makeFakeCtx,
+  mapIncludesCurrentBoundarySource,
   runSmoke,
 } from '../scripts/smoke-client.mjs'
 
@@ -195,6 +197,10 @@ test('smoke 能识别无状态 form / 未注册设置（服务接线空转）', 
   const result = await runSmoke({ source: bundleSource(wrappingApply()), log: () => {} })
   assert.ok(result.failures.some(failure => failure.includes('form')),
     `应报告表单订阅缺失，实际失败项：${result.failures.join(' | ')}`)
+  // 未注册卡片必须是**一条断言失败**，而不是后续 `registered[0].component`
+  // 抛出的 TypeError（那会把「未注册」伪装成「场景崩溃」）。
+  assert.ok(!result.failures.some(failure => failure.includes('崩溃')),
+    `未注册卡片不得以 TypeError 崩溃：${result.failures.join(' | ')}`)
 })
 
 test('smoke 能识别被内联的平台实现（第二份运行时）', async () => {
@@ -231,9 +237,16 @@ test('真实提交产物通过 smoke（stale lib 也必须在结构上通过）'
   assert.equal(result.facts.restored, true)
   assert.equal(result.facts.formSubscribers, 1)
   assert.equal(result.facts.localeRegistrations, 1)
+  // 传输失败必须**真的**对账（不只是打印事实）。stale lib（整份回滚）与当前
+  // 源码（syncFrom）都必须收敛，否则删除对账会静默留下乐观值。
+  assert.equal(result.facts.transportFailure, 'reconciled',
+    '传输失败后设置快照必须与 Host 权威快照一致')
   // 边界是当前源码才有的实现；stale lib 上应为 absent 而不是伪造通过。
+  // 允许 absent 的前提是 committed map 里**没有**当前边界源码（见 boundaryRequired）。
   assert.ok(['verified', 'absent'].includes(result.facts.boundary),
     `boundary 事实取值不合法：${result.facts.boundary}`)
+  assert.equal(result.facts.boundary, result.facts.boundaryRequired ? 'verified' : 'absent',
+    'boundary 事实必须与「committed map 是否包含当前边界源码」一致')
 })
 
 test('loadClientBundle 拒绝非 loader 格式的产物', () => {
@@ -241,4 +254,212 @@ test('loadClientBundle 拒绝非 loader 格式的产物', () => {
   const loaded = loadClientBundle(bundleSource('    exports.apply = () => {};'))
   assert.equal(loaded.id, 'dsh-auto-expand')
   assert.equal(typeof loaded.factory, 'function')
+})
+
+test('stateful form 的 getSnapshot 在无变更时返回同一引用（React 快照契约）', async () => {
+  const form = createStatefulForm({ groupAutoExpand: true })
+  const first = form.getSnapshot()
+  assert.equal(form.getSnapshot(), first,
+    'useSyncExternalStore 要求无变更时快照引用稳定，否则会无限重渲染')
+  await form.set('groupAutoExpand', false)
+  assert.notEqual(form.getSnapshot(), first, '真正变更后必须替换快照引用')
+  assert.equal(form.getSnapshot(), form.getSnapshot(), '新快照之后再次稳定')
+})
+
+// ── 受控「真实接线」bundle：用于边界与对账的变异测试 ─────────────────────
+//
+// 这份 bundle 与生产实现同构：owner 栈（接管/恢复）、store + form 订阅对账、
+// 卡片经 `useSyncExternalStore` 渲染 `Switch`。`reconcile: false` 是变异体：
+// 传输失败后**不**从 form 当前快照对账（旧实现的缺陷），smoke 必须因此变红。
+
+/**
+ * 造一份与生产接线同构的受控 bundle 源码。
+ * @param {{ reconcile?: boolean }} [options] - `reconcile: false` 注入变异。
+ * @returns {string} 可交给 `loadClientBundle` 的源码。
+ */
+function realisticApply({ reconcile = true } = {}) {
+  const targets = JSON.stringify([
+    [FLOW_SLOT, null],
+    [NODE_SLOT, 'assistant-step'],
+    [NODE_SLOT, 'tool-call'],
+  ])
+  return `    const React = require('react')
+    const { jsx } = require('react/jsx-runtime')
+    const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
+
+    const TARGETS = ${targets}
+    const owners = new WeakMap()
+
+    const wrapEntries = (ctx) => {
+      const restores = []
+      for (const [slot, key] of TARGETS) {
+        for (const entry of ctx.slots.entries(slot)) {
+          if (key !== null && entry.options.key !== key) continue
+          const record = owners.get(entry)
+          if (record !== undefined && entry.component === record.wrapper) {
+            record.owners += 1
+            restores.push(() => {
+              record.owners -= 1
+              if (record.owners === 0 && entry.component === record.wrapper) entry.component = record.original
+            })
+            continue
+          }
+          const inner = entry.component
+          const wrapper = function wrappedComponent() { return inner() }
+          const created = { wrapper, original: inner, owners: 1 }
+          entry.component = wrapper
+          owners.set(entry, created)
+          restores.push(() => {
+            created.owners -= 1
+            if (created.owners === 0 && entry.component === created.wrapper) entry.component = created.original
+          })
+        }
+      }
+      return restores
+    }
+
+    const DEFAULTS = { groupAutoExpand: true }
+    const settingsSource = createSnapshotStore(DEFAULTS)
+    let form
+
+    const syncFrom = () => {
+      const value = form.getSnapshot().value
+      if (value.groupAutoExpand === settingsSource.getSnapshot().groupAutoExpand) return
+      settingsSource.set(value)
+    }
+
+    const applySetting = async (field, next) => {
+      const previous = settingsSource.getSnapshot()
+      if (previous[field] === next) return true
+      settingsSource.set({ ...previous, [field]: next })
+      let accepted
+      try {
+        accepted = await form.set(field, next)
+      } catch {
+        accepted = false
+      }
+      ${reconcile ? 'if (!accepted) syncFrom()' : '// 变异：传输失败后不对账（乐观值残留）'}
+      return accepted
+    }
+
+    function SettingsCard() {
+      const settings = React.useSyncExternalStore(settingsSource.subscribe, settingsSource.getSnapshot, settingsSource.getSnapshot)
+      return jsx(primitives.Switch, {
+        label: 'workGroupTitle',
+        checked: settings.groupAutoExpand,
+        onChange: (next) => { void applySetting('groupAutoExpand', next) },
+      })
+    }
+
+    exports.apply = (ctx) => {
+      ctx.effect(() => {
+        const restores = []
+        const wrap = () => { restores.push(...wrapEntries(ctx)) }
+        wrap()
+        const unsubscribe = ctx.on('slots/changed', wrap)
+        return () => {
+          unsubscribe()
+          for (const restore of restores) restore()
+        }
+      }, 'wrap')
+      ctx.inject(['configForms'], (scope) => {
+        scope.effect(() => {
+          form = scope.configForms.get('auto-expand')
+          syncFrom()
+          return form.subscribe(syncFrom)
+        }, 'settings')
+      })
+      ctx.inject(['locale'], (scope) => {
+        scope.effect(() => scope.locale.register('autoExpand', { zh: {}, en: {} }), 'locale')
+        scope.slots.inject('plugins.bundle.config', () => scope.slots.register({
+          name: 'plugins.bundle.config',
+          key: 'dsh-auto-expand',
+          locale: 'autoExpand',
+        }, SettingsCard))
+      })
+    }`
+}
+
+/** 当前边界源码在 map 里的来源路径（判据）。 */
+const BOUNDARY_SOURCE_URL = new URL('../src/client/wrap-error-boundary.tsx', import.meta.url)
+
+/**
+ * 造一份受控 sourcemap 文本。
+ * @param {{ withBoundary: boolean }} options - 是否内联当前边界源码。
+ * @returns {string} JSON 文本。
+ */
+function controlledMap({ withBoundary }) {
+  const sources = ['./src/client/index.ts']
+  const sourcesContent = ['export {}']
+  if (withBoundary) {
+    sources.unshift('../src/client/wrap-error-boundary.tsx')
+    sourcesContent.unshift(readFileSync(BOUNDARY_SOURCE_URL, 'utf8'))
+  }
+  return JSON.stringify({ version: 3, sources, sourcesContent, names: [], mappings: '' })
+}
+
+test('mapIncludesCurrentBoundarySource 只在 sources 与 sourcesContent 都指向当前源码时为真', () => {
+  assert.equal(mapIncludesCurrentBoundarySource(controlledMap({ withBoundary: true })), true)
+  assert.equal(mapIncludesCurrentBoundarySource(controlledMap({ withBoundary: false })), false)
+  assert.equal(mapIncludesCurrentBoundarySource(undefined), false, '没有 map 时不能证明已包含')
+  assert.equal(mapIncludesCurrentBoundarySource('{'), false, '损坏的 map 不能证明已包含')
+  // 路径存在但内容不是当前源码（占位/截断）时不得视为已包含。
+  const placeholder = JSON.parse(controlledMap({ withBoundary: true }))
+  placeholder.sourcesContent[0] = 'export const placeholder = 1'
+  assert.equal(mapIncludesCurrentBoundarySource(JSON.stringify(placeholder)), false)
+})
+
+test('stale map（未包含当前边界源码）上 boundary=absent 是可接受的 stale 状态', async () => {
+  const result = await runSmoke({
+    source: bundleSource(realisticApply()),
+    mapSource: controlledMap({ withBoundary: false }),
+    log: () => {},
+  })
+  assert.equal(result.facts.boundary, 'absent')
+  assert.equal(result.facts.boundaryRequired, false)
+  assert.ok(!result.failures.some(failure => failure.includes('回退边界')),
+    `stale map 不应报告边界缺失，实际失败项：${result.failures.join(' | ')}`)
+  assert.ok(result.notes.some(note => note.includes('stale')),
+    `应显式说明 stale lib 状态：${result.notes.join(' | ')}`)
+  // 同一份受控 bundle 在其它维度应当完全通过——否则「absent 可接受」会掩盖
+  // 真正的假绿。
+  assert.deepEqual(result.failures, [], `受控 bundle 不应有失败项：${result.failures.join(' | ')}`)
+})
+
+test('committed map 已包含当前边界源码时，missing boundary 必须失败（Task 5 树摇后不得假绿）', async () => {
+  const result = await runSmoke({
+    source: bundleSource(realisticApply()),
+    mapSource: controlledMap({ withBoundary: true }),
+    log: () => {},
+  })
+  assert.equal(result.facts.boundaryRequired, true)
+  assert.equal(result.facts.boundary, 'absent')
+  assert.ok(result.failures.some(failure => failure.includes('回退边界')),
+    `map 已含当前源码时缺失边界必须失败，实际失败项：${result.failures.join(' | ')}`)
+})
+
+test('map 不可用/损坏时不得把 boundary 伪造成 verified', async () => {
+  for (const mapSource of [undefined, '{']) {
+    const result = await runSmoke({
+      source: bundleSource(realisticApply()),
+      mapSource,
+      log: () => {},
+    })
+    assert.equal(result.facts.boundaryRequired, false,
+      '无法读取 map 时 boundaryRequired 必须为 false（不能证明已包含）')
+    assert.equal(result.facts.boundary, 'absent')
+  }
+})
+
+test('变异：删除传输失败后的 syncFrom 对账，smoke 必须变红', async () => {
+  const result = await runSmoke({
+    source: bundleSource(realisticApply({ reconcile: false })),
+    mapSource: controlledMap({ withBoundary: false }),
+    log: () => {},
+  })
+  assert.equal(result.facts.transportFailure, 'optimistic-left',
+    '未对账时设置快照应停在乐观值（与 Host 权威快照不一致）')
+  assert.ok(result.failures.some(failure => failure.includes('传输失败后未对账')),
+    `删除对账必须被 smoke 抓到，实际失败项：${result.failures.join(' | ')}`)
 })

@@ -167,6 +167,57 @@ test('normalizeComments 不误解转义引号与模板字符串', () => {
   assert.equal(normalizeComments(source), source, '三种引号里的路径都不应被当作注释')
 })
 
+/**
+ * 全部属于**可执行代码**的片段：正则字面量、转义引号、嵌套模板。
+ *
+ * 旧实现的词法器不区分正则与除号，`const re = /'/;` 里的 `'` 会被当作字符串
+ * 起点，随后字符串里的 `//` 又会被当作注释——最坏结果不是「少规范化一条注释」，
+ * 而是**改坏可执行字符串**。
+ */
+const EXECUTABLE_ONLY = [
+  // 正则里出现单引号：后面的字符串字面量必须原样保留。
+  `const re = /'/; const s = 'see // ${PNPM_PATH}';\n`,
+  // 正则里的转义引号、转义斜杠与字符类（`[//]` 中的斜杠不结束正则）。
+  `const re = /a\\'b\\/c[//]/; const s = "a\\"// ${PNPM_PATH}";\n`,
+  // 转义引号之后字符串仍然没有结束。
+  `const s = 'it\\'s // ${PNPM_PATH}';\n`,
+  // 嵌套模板：外层模板的 `${}` 里再套一层模板。
+  'const t = `outer ${`inner // ' + PNPM_PATH + '`} tail`;\n',
+  // 除号不是正则起点；`b` 之后的 `;` 属于代码。
+  'const d = a / b;\n',
+  // 三元里的正则与字符串：`?` 之后是正则，`:` 之后是字符串。
+  `const q = a ? /'/.test(b) : '// ${PNPM_PATH}';\n`,
+]
+
+test('normalizeComments 不把正则/字符串/模板内部的 `//` 当注释（字节不变）', () => {
+  for (const source of EXECUTABLE_ONLY) {
+    assert.equal(normalizeComments(source), source,
+      `可执行代码不得改动：${JSON.stringify(source)}`)
+  }
+})
+
+test('normalizeComments 只改注释：正则里的引号之后的 `//` 仍是注释', () => {
+  const source = `const re = /'/; // ${PNPM_PATH}\n`
+    + `const s = 'see // ${PNPM_PATH}'; /* ${PNPM_PATH} */\n`
+  const expected = `const re = /'/; // ${NORMALIZED_PATH}\n`
+    + `const s = 'see // ${PNPM_PATH}'; /* ${NORMALIZED_PATH} */\n`
+  assert.equal(normalizeComments(source), expected,
+    '注释应被规范化，而字符串字面量与正则保持原样（旧实现会改坏字符串）')
+})
+
+test('normalizeComments 处理嵌套模板表达式里的块注释', () => {
+  const source = 'const t = `a ${/* ' + PNPM_PATH + ' */ x} b`; // ' + PNPM_PATH + '\n'
+  const expected = 'const t = `a ${/* ' + NORMALIZED_PATH + ' */ x} b`; // ' + NORMALIZED_PATH + '\n'
+  assert.equal(normalizeComments(source), expected,
+    '模板表达式里的注释应被规范化，模板字面量本身保持原样')
+})
+
+test('normalizeComments 遇到未闭合模板/字符串时不改坏后续字节', () => {
+  // 语法不完整的输入（构建中途/截断）不得让词法器把后续代码当成注释。
+  const source = 'const broken = `unterminated // ' + PNPM_PATH + '\n'
+  assert.equal(normalizeComments(source), source, '模板外的内容不得被改写')
+})
+
 test('产物不存在时静默跳过（Host 半边没有 map）', (t) => {
   const root = fixture(t)
   const result = normalizeBundle({ root })

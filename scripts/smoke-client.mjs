@@ -22,9 +22,14 @@
  *  4. 平台实现必须 external：store 实例、React hook、jsx runtime 与
  *     ui-primitives 的调用都是**身份证据**，被内联时这些断言会失败。
  *
- * 当前 `lib/` 仍是 Task 4 之前的基线产物（Task 5 重建）。因此回退边界
- * （`withInnerFallback`）在 stale lib 上**不存在**，本脚本会把它记为
- * `boundary: absent` 而不是伪造通过；重建后自动升级为 `verified`。
+ * 当前 `lib/` 仍是本修复轮之前的基线产物（Task 5 重建）。因此回退边界
+ * （`withInnerFallback`）在 stale lib 上**不存在**。`boundary: absent` 只在
+ * **committed map 尚未包含当前边界源码**时被接受（`boundaryRequired === false`，
+ * 并显式记录 stale 说明）；一旦 Task 5 重建让 `lib/client.js.map` 的
+ * `sourcesContent` 含当前边界源码，缺失边界就是失败——树摇/移除边界不能假绿。
+ *
+ * 传输失败同样有硬门禁：`transportFailure` 必须是 `reconciled`（设置快照与
+ * Host 权威快照一致），删除传输失败后的 `syncFrom(form)` 会立即变红。
  *
  * 用法：`pnpm smoke`（读取 `lib/client.js`，不需要先 build）。
  */
@@ -39,16 +44,37 @@ const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** 客户端产物路径。 */
 const CLIENT_BUNDLE = resolve(PROJECT_ROOT, 'lib/client.js')
 
+/** 客户端 sourcemap 路径（判断边界是否已被构建产物包含）。 */
+const CLIENT_MAP = resolve(PROJECT_ROOT, 'lib/client.js.map')
+
 /** 三个包裹目标的 slot 名。 */
 const FLOW_SLOT = 'conversation.chat.flow'
 const NODE_SLOT = 'conversation.chat.node'
 
 /**
- * 产物必须 `require()` 的平台模块（源码里的 value 导入子集）。
+ * 当前源码里的回退边界在 sourcemap 中的来源路径后缀。
  *
- * 与 `tsdown.config.ts` 的 `PLATFORM_MODULES` 保持一致的部分由
- * `tests/contract-consistency.spec.mjs` 守住；产物 require 了清单之外的模块
- * 时 `createRequireShim` 会显式失败，而不是静默兜底。
+ * 它与 `boundary` 事实一起构成**边界门禁**：`boundary=absent` 只允许在
+ * 「committed map 尚未包含当前边界源码」的 stale 窗口里出现。Task 5 重建
+ * 后 map 会包含它，此后缺失边界（例如被树摇或包裹实现退化）必须失败。
+ */
+export const BOUNDARY_SOURCE_SUFFIX = 'src/client/wrap-error-boundary.tsx'
+
+/**
+ * 当前边界源码里的两个标识。
+ *
+ * 只匹配路径不够：占位/截断的 `sourcesContent` 也可能带着路径。两者同时出现
+ * 才说明 map 里内联的确实是**当前**边界实现。
+ */
+const BOUNDARY_SOURCE_MARKERS = ['withInnerFallback', 'InnerFallbackBoundary']
+
+/**
+ * 产物必须 `require()` 的平台模块。
+ *
+ * 这是 `tsdown.config.ts` / `scripts/check-pack.mjs` 的 `PLATFORM_MODULES`
+ * （由 `tests/contract-consistency.spec.mjs` 逐字钉住）中**本 bundle 实际
+ * 可能 require 的子集**：smoke 只声明这些，产物 require 清单之外的模块时
+ * `createRequireShim` 会显式失败，而不是静默兜底。
  */
 export const PLATFORM_MODULES = [
   'react',
@@ -73,6 +99,51 @@ export function isMain(meta = import.meta, argv = process.argv) {
   const entry = argv[1]
   if (entry === undefined) return false
   return resolve(entry) === resolve(fileURLToPath(import.meta.url))
+}
+
+/**
+ * 入库的 sourcemap 是否已经包含**当前**回退边界源码。
+ *
+ * 这是 `boundary=absent` 的唯一合法前提：stale lib（Task 4 之前的产物）里
+ * 还没有 `withInnerFallback`，map 自然也不含它。一旦重建（Task 5）把源码写进
+ * `sourcesContent`，`boundary` 就必须是 `verified`——否则树摇/移除边界会
+ * 永久假绿。
+ *
+ * 保守失败：缺失、损坏、路径不存在、内容只是占位（缺少任一标识）都返回
+ * `false`（「未证明包含」），由调用方决定是否允许 absent 并显式记录。
+ * @param {string | undefined} mapText - `lib/client.js.map` 原文。
+ * @returns {boolean} 能证明 map 内联了当前边界源码时为真。
+ */
+export function mapIncludesCurrentBoundarySource(mapText) {
+  if (typeof mapText !== 'string') return false
+  let map
+  try {
+    map = JSON.parse(mapText)
+  } catch {
+    return false
+  }
+  if (map === null || typeof map !== 'object') return false
+  const { sources, sourcesContent } = map
+  if (!Array.isArray(sources) || !Array.isArray(sourcesContent)) return false
+  return sources.some((source, index) => {
+    if (typeof source !== 'string') return false
+    if (!source.replaceAll('\\', '/').endsWith(BOUNDARY_SOURCE_SUFFIX)) return false
+    const content = sourcesContent[index]
+    return typeof content === 'string'
+      && BOUNDARY_SOURCE_MARKERS.every(marker => content.includes(marker))
+  })
+}
+
+/**
+ * 读取入库的 sourcemap 文本（用于边界门禁）。
+ * @returns {string | undefined} 原文；不存在/不可读时为 `undefined`。
+ */
+function readCommittedMap() {
+  try {
+    return readFileSync(CLIENT_MAP, 'utf8')
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -300,12 +371,26 @@ export function createStatefulForm(initialValue) {
   const writes = []
   let tail = Promise.resolve()
 
+  /**
+   * 当前快照对象。
+   *
+   * 必须**缓存引用**：`useSyncExternalStore` 用 `Object.is` 比较前后快照，
+   * 每次 `getSnapshot()` 都新建对象会在无变更时也判定「变了」，真实 React
+   * 下表现为无限重渲染。只有在值/状态真正变化时才替换引用。
+   */
+  let snapshot = { value, status, revision }
+
+  /** 重新发布快照（仅在状态真正变化后调用）。 */
+  const publish = () => {
+    snapshot = { value, status, revision }
+  }
+
   const notify = () => {
     for (const listener of [...listeners]) listener()
   }
 
   return {
-    getSnapshot: () => ({ value, status, revision }),
+    getSnapshot: () => snapshot,
     subscribe: (listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -337,6 +422,7 @@ export function createStatefulForm(initialValue) {
         value = { ...value, [field]: next }
         revision += 1
         status = 'ok'
+        publish()
         notify()
         return true
       })
@@ -511,7 +597,11 @@ function flushMicrotasks() {
  *
  * 失败项**聚合**返回（`failures`），而不是抛出第一个：一次运行应报告全部
  * 结构问题。bundle 格式错误、require 失败等也变成失败项。
- * @param {{ source?: string, log?: (message: string) => void }} [options] - 选项。
+ * @param {{
+ *   source?: string,
+ *   mapSource?: string | null | undefined,
+ *   log?: (message: string) => void,
+ * }} [options] - 选项；`mapSource` 允许测试注入受控 sourcemap（`null` 表示没有 map）。
  * @returns {Promise<{ failures: string[], notes: string[], facts: object }>} 结果。
  */
 export async function runSmoke(options = {}) {
@@ -543,6 +633,12 @@ export async function runSmoke(options = {}) {
       }
     }
   }
+
+  // 边界门禁的前提：committed map 是否已经把**当前**回退边界源码写进
+  // `sourcesContent`。只有 `false` 时 boundary=absent 才是可解释的 stale 状态。
+  const mapSource = Object.hasOwn(options, 'mapSource') ? options.mapSource : readCommittedMap()
+  const boundaryRequired = mapIncludesCurrentBoundarySource(mapSource)
+  facts.boundaryRequired = boundaryRequired
 
   // ── 场景 A：slots 从空到 entry 重建（核心包裹） ───────────────────────
   try {
@@ -604,7 +700,15 @@ export async function runSmoke(options = {}) {
       facts.boundary = 'verified'
     } else {
       facts.boundary = 'absent'
-      notes.push('stale lib：entry.component 不是回退边界（Task 5 重建后由本 smoke 验证）')
+      // 硬门禁：map 已经包含当前边界源码时，缺失边界**必须**失败。否则
+      // 树摇/移除边界（或包裹实现退化成裸函数）能永久假绿。
+      check(!boundaryRequired,
+        '回退边界缺失：committed map 已包含当前 wrap-error-boundary 源码，'
+        + '但 entry.component 不是回退边界（边界被树摇或包裹实现退化）')
+      if (!boundaryRequired) {
+        notes.push('stale lib：committed map 未证明包含当前 wrap-error-boundary 源码，'
+          + 'boundary=absent 暂时可接受（Task 5 重建后必须为 verified）')
+      }
     }
 
     // 条目被重建：释放旧包裹并重新包裹新对象。
@@ -682,7 +786,10 @@ export async function runSmoke(options = {}) {
     check(card?.key === 'dsh-auto-expand', `设置卡片 key 必须是包名，实际 ${String(card?.key)}`)
     check(card?.name === 'plugins.bundle.config', `设置卡片 slot 不符：${String(card?.name)}`)
     check(card?.locale === 'autoExpand', `设置卡片 locale 命名空间不符：${String(card?.locale)}`)
-    check(typeof hydrated.registered[0]?.component === 'function', '设置卡片不是组件')
+    // 卡片缺失时后续渲染必须**跳过**而不是 TypeError（那会把「未注册」伪装成
+    // 「场景崩溃」，掩盖真正的失败原因）。
+    const cardComponent = hydrated.registered[0]?.component
+    check(typeof cardComponent === 'function', '设置卡片不是组件')
 
     // locale 注册一次（slots/changed 不得重复注册）。
     check(localeRegistrations.length === 1,
@@ -709,35 +816,43 @@ export async function runSmoke(options = {}) {
       'form.set 未驱动设置快照（subscribe / 对账空转）')
 
     // 通过设置卡触发真实写入：乐观投影 + form 串行 queue。
-    const elements = renderElements(hydrated.registered[0].component, { t: (key) => key })
-    const switchElement = elements.find((element) =>
-      element.type === platform.modules['@deepseek-ai/dsh-client-ui-primitives'].Switch
-      && element.props?.label === 'workGroupTitle')
-    if (check(switchElement !== undefined, '设置卡未渲染「自动展开操作组」开关')) {
-      await switchElement.props.onChange(true)
-      await flushMicrotasks()
-      check(form.writes.some((write) => write.field === 'groupAutoExpand' && write.value === true),
-        '设置卡开关未调用 form.set（写入通道空转）')
-      check(settingsStore?.getSnapshot().groupAutoExpand === true, '写入未被乐观投影')
+    if (typeof cardComponent === 'function') {
+      const elements = renderElements(cardComponent, { t: (key) => key })
+      const switchElement = elements.find((element) =>
+        element.type === platform.modules['@deepseek-ai/dsh-client-ui-primitives'].Switch
+        && element.props?.label === 'workGroupTitle')
+      if (check(switchElement !== undefined, '设置卡未渲染「自动展开操作组」开关')) {
+        await switchElement.props.onChange(true)
+        await flushMicrotasks()
+        check(form.writes.some((write) => write.field === 'groupAutoExpand' && write.value === true),
+          '设置卡开关未调用 form.set（写入通道空转）')
+        check(settingsStore?.getSnapshot().groupAutoExpand === true, '写入未被乐观投影')
 
-      // 传输失败：reject 不得改变 Host 权威快照，也不得留下未处理拒绝。
-      form.failNext(new Error('smoke transport failure'))
-      await switchElement.props.onChange(false)
-      await flushMicrotasks()
-      check(form.getSnapshot().value.groupAutoExpand === true,
-        '传输失败不得改变 Host 权威快照')
-      facts.transportFailure = settingsStore?.getSnapshot().groupAutoExpand
-        === form.getSnapshot().value.groupAutoExpand ? 'reconciled' : 'optimistic-left'
+        // 传输失败：reject 不得改变 Host 权威快照，也不得留下未处理拒绝。
+        form.failNext(new Error('smoke transport failure'))
+        await switchElement.props.onChange(false)
+        await flushMicrotasks()
+        check(form.getSnapshot().value.groupAutoExpand === true,
+          '传输失败不得改变 Host 权威快照')
+        const hostValue = form.getSnapshot().value.groupAutoExpand
+        const storeValue = settingsStore?.getSnapshot().groupAutoExpand
+        facts.transportFailure = storeValue === hostValue ? 'reconciled' : 'optimistic-left'
+        // 硬门禁：事实必须真的收敛。删掉传输失败后的 `syncFrom(form)` 会留下
+        // 乐观值（store !== form），此后所有断言都必须因此变红。
+        check(facts.transportFailure === 'reconciled',
+          '传输失败后未对账：设置快照 '
+          + `${String(storeValue)} 与 Host 权威快照 ${String(hostValue)} 不一致（乐观值残留）`)
 
-      // 失败后仍能继续写入并收敛到 Host 真值。
-      await switchElement.props.onChange(false)
-      await flushMicrotasks()
-      await switchElement.props.onChange(true)
-      await flushMicrotasks()
-      check(form.getSnapshot().value.groupAutoExpand === true,
-        '传输失败后写入未落到 Host')
-      check(settingsStore?.getSnapshot().groupAutoExpand === true,
-        '传输失败后设置快照未收敛到 Host 真值')
+        // 失败后仍能继续写入并收敛到 Host 真值。
+        await switchElement.props.onChange(false)
+        await flushMicrotasks()
+        await switchElement.props.onChange(true)
+        await flushMicrotasks()
+        check(form.getSnapshot().value.groupAutoExpand === true,
+          '传输失败后写入未落到 Host')
+        check(settingsStore?.getSnapshot().groupAutoExpand === true,
+          '传输失败后设置快照未收敛到 Host 真值')
+      }
     }
 
     // 清理：表单订阅与 locale 注册必须随 effect 释放。
@@ -768,6 +883,7 @@ export async function runSmoke(options = {}) {
     log(`  条目重建后重新包裹   = ${facts.rebuilt}`)
     log(`  销毁后恢复官方组件   = ${facts.restored}`)
     log(`  回退边界             = ${facts.boundary}`)
+    log(`  map 含当前边界源码   = ${facts.boundaryRequired}（false 时 absent 仅表示 stale lib）`)
     log(`  effect 数            = 无服务 ${facts.effects?.bare} / 有服务 ${facts.effects?.hydrated}`)
     log(`  form 订阅者          = ${facts.formSubscribers}`)
     log(`  传输失败结算         = ${facts.transportFailure}`)
@@ -786,7 +902,8 @@ if (isMain()) {
   if (failures.length > 0) {
     console.error('\n❌ 客户端 smoke 失败：')
     for (const failure of failures) console.error(`   ${failure}`)
-    process.exit(1)
   }
-  process.exit(0)
+  // 用 `process.exitCode` 而不是 `process.exit`：后者会丢弃尚未 flush 的
+  // stdout/stderr（失败报告可能整段消失，CI 只看到 exit 1）。
+  process.exitCode = failures.length > 0 ? 1 : 0
 }

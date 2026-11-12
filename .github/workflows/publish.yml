@@ -110,6 +110,27 @@ jobs:
           test "$TAG" = "v$VERSION"
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      # `pnpm verify` 里的 `verify:css-isolation` 需要**同级目录**里有一个已构建的
+      # 插件作对照物；没有对照物时它按设计以非零退出（compared=0），
+      # 于是单仓库 workspace 下的 CI 会永远红。这里真实构建一个固定版本的 sibling：
+      #
+      #  - 克隆到 `../dsh-smooth-stream`（checkout 的同级目录，即 GitHub 默认
+      #    workspace 布局），脚本用 `dirname(selfRoot)` 正好能扫到；
+      #  - 固定到**完整 40 位 commit SHA** 而不是浮动 `main`：类名哈希必须可复现，
+      #    对照物自己漂移时门禁会产生无法归因的红/绿；
+      #  - 跑它真实的 `pnpm install --frozen-lockfile` 与 `pnpm build`，
+      #    不伪造 CSS 产物 —— 只有真实的 `lib/client.js` 才有意义。
+      #
+      # 注意：上游仓库 `ThinkofRain1213/dsh-smooth-stream` 已不存在（404），
+      # 这里用它实际对外发布的 remote `Laplace-bit/dsh-smooth-stream`。
+      - name: Build pinned sibling plugin for CSS isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/Laplace-bit/dsh-smooth-stream.git ../dsh-smooth-stream
+          git -C ../dsh-smooth-stream checkout --detach b93579a01c7c646761a360831b46e91f49114622
+          ( cd ../dsh-smooth-stream && pnpm install --frozen-lockfile && pnpm build )
+          test -f ../dsh-smooth-stream/lib/client.js
       # 本仓库的门禁全部可移植，所以这里跑全量，不像 dpg 那样需要 `--ignore-scripts`
       # 来绕过「读本机 app.asar」的检查——我们没有那种检查。
       - name: Typecheck, build, test, smoke

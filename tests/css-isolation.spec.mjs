@@ -164,6 +164,20 @@ test('兄弟 package.json 不可解析时受控 skip', () => {
   assert.ok(result.skipped.some(item => /package\.json/.test(item.reason)))
 })
 
+test('未构建的 sibling 必须记录 skip 原因（而不是静默 continue）', () => {
+  // 旧实现 `if (!existsSync(lib/client.js)) continue`：一个已安装但没构建的
+  // 插件会让 compared 静默保持 0，诊断只有「没有对照物」，看不出是「没构建」。
+  const { parent, selfRoot } = makeFixture(root => {
+    const other = join(root, 'unbuilt')
+    write(other, 'package.json', `${JSON.stringify({ name: 'dsh-unbuilt' })}\n`)
+  })
+  const result = verifyCssIsolation({ parent, selfRoot, log: quiet })
+  assert.equal(result.compared, 0)
+  assert.equal(result.code, 1)
+  assert.ok(result.skipped.some(item => /未构建/.test(item.reason) && /dsh-unbuilt/.test(item.reason)),
+    `未构建的 sibling 必须被记录：${JSON.stringify(result.skipped)}`)
+})
+
 test('多样式表常量（css$4）必须全部读到', () => {
   const { parent, selfRoot } = makeFixture(root => {
     const other = join(root, 'multi')

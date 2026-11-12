@@ -32,9 +32,26 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** 本仓库根目录（脚本在 `scripts/` 下）。 */
 export const SELF_ROOT = resolve(import.meta.dirname, '..')
+
+/**
+ * 判断本文件是否作为入口被执行（`pnpm verify:css-isolation`）。
+ *
+ * `import.meta.main` 只在较新的 Node 上存在，而 `engines.node` 允许
+ * `^22.19.0 || >=24.0.0`：在 22.19 与 24.0 上它恒为 `undefined`，脚本会
+ * 「什么都不做然后 exit 0」——隔离门禁于是假绿。因此必须有 `process.argv[1]`
+ * 回退，而不是把 engines 抬到只有新版才有的特性上。
+ * @returns {boolean} 是否直接运行。
+ */
+function isMain() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main
+  const entry = process.argv[1]
+  if (entry === undefined) return false
+  return resolve(entry) === resolve(fileURLToPath(import.meta.url))
+}
 
 /** 同级目录里不当作插件的条目。 */
 const IGNORED_ENTRIES = new Set(['node_modules', 'temp', 'backups'])
@@ -100,12 +117,17 @@ export function siblingPlugins(parent, selfRoot) {
     }
     if (!stats.isDirectory()) continue
     if (resolve(dir) === resolve(selfRoot)) continue
-    const file = join(dir, 'lib', 'client.js')
-    if (!existsSync(file)) continue
     // 只认真正的插件包：必须有 package.json 且声明了 client 导出。
+    // 顺序很重要：先确认「这是一个 dsh 插件」，再确认它是否已构建 ——
+    // 未构建的插件旧实现直接 `continue`，于是 compared 静默保持 0，
+    // 门禁看起来「没有对照物」而不是「对照物没构建」。
     const pkgFile = join(dir, 'package.json')
+    const file = join(dir, 'lib', 'client.js')
+    const built = existsSync(file)
     if (!existsSync(pkgFile)) {
-      skipped.push({ path: dir, reason: '缺少 package.json，无法确认是插件包' })
+      // 无关目录（同级目录里通常还有一堆别的项目）不记录，避免噪音；
+      // 只有「已经有 lib/client.js 却读不到清单」才值得诊断。
+      if (built) skipped.push({ path: dir, reason: '缺少 package.json，无法确认是插件包' })
       continue
     }
     let pkg
@@ -116,6 +138,10 @@ export function siblingPlugins(parent, selfRoot) {
       continue
     }
     if (typeof pkg.name !== 'string' || !pkg.name.startsWith('dsh-')) continue
+    if (!built) {
+      skipped.push({ path: dir, reason: `未构建（缺少 lib/client.js）：${pkg.name}` })
+      continue
+    }
     plugins.push({ name: pkg.name, file, dir })
   }
   return { plugins, skipped }
@@ -255,6 +281,6 @@ export function verifyCssIsolation(options = {}) {
   return { code: failures.length === 0 ? 0 : 1, failures, compared, skipped, selfName, selfClasses: selfClasses.size }
 }
 
-if (import.meta.main) {
+if (isMain()) {
   process.exit(verifyCssIsolation().code)
 }

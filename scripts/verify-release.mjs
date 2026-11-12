@@ -30,11 +30,36 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** 项目根目录（本文件在 scripts/ 下）。 */
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+
+/**
+ * `.gitignore` 里等价于「忽略整个 `lib/`」的写法。
+ *
+ * 旧实现只认逐字 `lib/`，于是把忽略规则写成 `lib`、`/lib`、`/lib/` 或
+ * `lib/**` 时，`lib/` 明明被忽略、发布包里没有主入口，门禁却是绿的。
+ * 只比较这些整目录形式：`lib/*.map` 之类的细粒度规则不应让门禁失败。
+ */
+export const IGNORED_LIB_FORMS = new Set(['lib', '/lib', 'lib/', '/lib/', 'lib/**'])
+
+/**
+ * 判断本文件是否作为入口被执行（`pnpm verify:release` / `prepublishOnly`）。
+ *
+ * `import.meta.main` 只在较新的 Node 上存在，而 `engines.node` 允许
+ * `^22.19.0 || >=24.0.0`：在 22.19 与 24.0 上它恒为 `undefined`，脚本会
+ * 「什么都不做然后 exit 0」——发布就绪检查于是假绿。因此必须有
+ * `process.argv[1]` 回退，而不是把 engines 抬到只有新版才有的特性上。
+ * @returns {boolean} 是否直接运行。
+ */
+function isMain() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main
+  const entry = process.argv[1]
+  if (entry === undefined) return false
+  return resolve(entry) === resolve(fileURLToPath(import.meta.url))
+}
 
 /**
  * 必须入库的构建产物（`files` 里的 `lib` 由 CI 原样发布）。
@@ -208,8 +233,14 @@ export function verifyRelease(options = {}) {
       check('.gitignore 可读', false, error.message)
     }
     if (gitignore !== null) {
-      check('.gitignore 不再忽略 lib/', !gitignore
-        .split('\n').some(line => line.trim() === 'lib/'))
+      // 逐行 trim + 去空行/注释后比较等价形式；只认整目录忽略。
+      const rules = gitignore
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line !== '' && !line.startsWith('#'))
+      const ignoring = rules.filter(rule => IGNORED_LIB_FORMS.has(rule))
+      check('.gitignore 不再忽略 lib/', ignoring.length === 0,
+        ignoring.length > 0 ? `发现忽略规则：${ignoring.join(', ')}` : undefined)
     }
   }
 
@@ -232,6 +263,6 @@ export function verifyRelease(options = {}) {
   return { code: 1, failures, name, version }
 }
 
-if (import.meta.main) {
+if (isMain()) {
   process.exit(verifyRelease().code)
 }

@@ -182,3 +182,24 @@ test('非 git 目录时受控报告 git 失败', () => {
   assert.ok(result.failures.some(label => label.includes('git')),
     `必须报告 git 跟踪状态不可读：${JSON.stringify(result.failures)}`)
 })
+
+test('.gitignore 的各种等价 lib 忽略写法都必须失败', () => {
+  // 只认逐字 `lib/` 时，把规则写成 `lib`、`/lib`、`/lib/` 或 `lib/**`
+  // 都能让 `lib/` 被忽略，而门禁是绿的。
+  for (const form of ['lib', '/lib', 'lib/', '/lib/', 'lib/**']) {
+    const root = makeFixture()
+    write(root, '.gitignore', `node_modules/\n${form}\n`)
+    const result = verifyRelease({ root, log: quiet })
+    assert.equal(result.code, 1, `忽略规则 ${form} 必须让门禁失败`)
+    assert.ok(result.failures.includes('.gitignore 不再忽略 lib/'),
+      `必须报告忽略规则 ${form}：${JSON.stringify(result.failures)}`)
+  }
+})
+
+test('.gitignore 里细粒度的 lib 规则不应误报', () => {
+  // `lib/*.map` 只忽略 sourcemap，不是「忽略整个 lib/」，不能变红。
+  const root = makeFixture()
+  write(root, '.gitignore', 'node_modules/\nlib/*.map\n')
+  const result = verifyRelease({ root, log: quiet })
+  assert.equal(result.code, 0, JSON.stringify(result.failures))
+})

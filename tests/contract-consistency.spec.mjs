@@ -634,15 +634,75 @@ test('check-pack 的平台模块清单与 tsdown 构建配置逐字一致', asyn
     'check-pack 的平台模块清单必须与 tsdown.config.ts 逐字一致')
 })
 
-test('check-pack 用 node:module 的 builtinModules 判定内置模块', () => {
+test('check-pack 用 node:module 的 builtinModules 判定内置模块（含 node: 前缀专用名）', () => {
   // 旧实现用 `require(["']node:([a-z/]+)["']\)` 只认带 `node:` 前缀的形式，
   // `require("fs")` 与 `require("fs/promises")` 都会被静默放行。内置模块清单
   // 必须来自 Node 自己，而不是手写几个名字。
+  //
+  // 反向也成立：Node 26 的 `builtinModules` 里有 `node:test` / `node:sqlite`
+  // 这种**只有前缀形式**的条目，先剥前缀再 `includes()` 会认不出来。
   const source = read('scripts/check-pack.mjs')
   assert.match(source, /import \{[^}]*\bbuiltinModules\b[^}]*\} from 'node:module'/,
     '必须从 node:module 导入 builtinModules')
-  assert.match(source, /builtinModules\.includes\(/,
-    '必须用 builtinModules.includes 判定，而不是 ad hoc 名称列表')
+  assert.match(source, /builtinModules\.map\(/,
+    '必须把 builtinModules 归一化成裸名集合，而不是 ad hoc 名称列表')
+  assert.match(source, /replace\(\/\^node:\//,
+    '必须同时接受带 node: 前缀的写法（含只在 node: 下存在的模块）')
+})
+
+// ── 发布工作流的 CSS 对照物（Task 3 修复轮）────────────────────────────
+//
+// `pnpm verify` 里的 `verify:css-isolation` 在**没有同级已构建插件**时按设计
+// 以 compared=0 非零退出。单仓库 workspace 的 CI 因此永远红，除非工作流先真实
+// 构建一个固定版本的 sibling。这两条把「必须在 verify 之前」「必须固定 SHA」
+// 「必须真实构建」钉住，避免有人把步骤挪走、改回浮动 main 或伪造 CSS 产物。
+
+test('两个发布工作流都在 pnpm verify 之前构建固定 SHA 的同级插件', () => {
+  const files = ['.github/workflows/validate.yml', '.github/workflows/publish.yml']
+  const pinned = []
+  for (const file of files) {
+    const source = read(file)
+    const stepIndex = source.indexOf('- name: Build pinned sibling plugin for CSS isolation')
+    assert.notEqual(stepIndex, -1,
+      `${file} 必须有构建固定版本 sibling 插件的步骤，否则 CSS 隔离门禁在 CI 里恒为 compared=0`)
+    const verifyIndex = source.indexOf('run: pnpm verify')
+    assert.notEqual(verifyIndex, -1, `${file} 必须运行 pnpm verify`)
+    assert.ok(stepIndex < verifyIndex,
+      `${file} 的 sibling 构建必须在 pnpm verify 之前，否则对照物还不存在`)
+
+    // 截出该 step 的 run 块（到下一个 step 为止）。
+    const rest = source.slice(stepIndex)
+    const nextStep = rest.search(/\n {6}- (?:name|uses):/)
+    const block = nextStep === -1 ? rest : rest.slice(0, nextStep)
+    assert.match(block, /\.\.\/dsh-smooth-stream/,
+      '必须克隆到 checkout 的同级目录 ../dsh-smooth-stream（GitHub 默认 workspace 布局）')
+    const sha = /\b[0-9a-f]{40}\b/.exec(block)
+    assert.ok(sha !== null, '必须固定到完整 40 位 commit SHA，而不是浮动 main')
+    assert.doesNotMatch(block, /--branch\s+main|checkout\s+main|refs\/heads\/main/,
+      '不得使用浮动 main：对照物的类名哈希必须可复现')
+    assert.match(block, /pnpm install --frozen-lockfile/, '必须真实安装依赖')
+    assert.match(block, /pnpm build/, '必须真实构建')
+    assert.match(block, /test -f \.\.\/dsh-smooth-stream\/lib\/client\.js/,
+      '必须断言真实产物存在，而不是伪造 CSS 夹具')
+    pinned.push(sha[0])
+  }
+  assert.equal(new Set(pinned).size, 1,
+    `两个工作流必须固定到同一个 SHA：${pinned.join(', ')}`)
+})
+
+test('三个门禁脚本都在 import.meta.main 之外提供 process.argv[1] 回退', () => {
+  // `engines.node` 允许 ^22.19.0 || >=24.0.0，而 `import.meta.main` 在 22.19
+  // 与 24.0 上不存在：没有回退时脚本「什么都不做然后 exit 0」——门禁假绿。
+  // 正确的修法是加回退，而不是把 engines 抬到只有新版才有的特性上。
+  for (const file of ['scripts/check-pack.mjs', 'scripts/verify-css-isolation.mjs', 'scripts/verify-release.mjs']) {
+    const source = read(file)
+    assert.match(source, /typeof import\.meta\.main === 'boolean'/,
+      `${file} 必须优先用 import.meta.main`)
+    assert.match(source, /process\.argv\[1\]/,
+      `${file} 必须在旧版 Node 上用 process.argv[1] 回退，否则门禁静默 exit 0`)
+    assert.match(source, /fileURLToPath\(import\.meta\.url\)/,
+      `${file} 的回退必须把入口路径解析到与 import.meta.url 同一坐标系`)
+  }
 })
 
 test('verify-release 的受跟踪产物清单与 lib 实际 JS/map 一致', async () => {

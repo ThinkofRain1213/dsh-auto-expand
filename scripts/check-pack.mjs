@@ -12,24 +12,51 @@
  *     漏的一类发布事故：本地一切正常，用户 import 时 404。target 可能是字符串、
  *     条件对象、嵌套条件或数组 fallback，必须**递归**校验；`null` 与其它形状
  *     受控失败而不是抛 `Object.entries(null)`。
+ *
+ *     **通配 subpath 必须做捕获 → 替换**，不能只看 target 的通配是否匹配到
+ *     任意打包文件：`"./src/*": "./lib/*"` 里 target `./lib/*` 当然能匹配到
+ *     `lib/index.js`，但真实请求 `./src/index.ts` 会被替换成 `lib/index.ts`，
+ *     而那个文件并不存在。判据因此是「把 subpath 捕获到的部分替换进 target 的
+ *     每个 `*`，替换结果必须在打包文件里」。
  *  3. Host 产物没有把 `@deepseek-ai/schemastery` 打包进去（会把 1.7 kB
  *     涨成 35 kB，并制造第二个 schema 实例）。
  *  4. 客户端产物把平台模块全部 external（否则两份 React / 两份 slot 注册表）。
  *     双向断言：源码里 value 导入的平台模块必须在产物里出现 `require()`（正向），
- *     产物里不认识的 external 与平台实现符号必须失败（反向）。
- *  5. 浏览器里没有 Node 内置模块。判定用 `node:module` 的 `builtinModules`，
- *     因此 `require("fs")`、`require("fs/promises")` 与 `require("node:fs")`
- *     三种写法都会被抓到（旧实现只认带 `node:` 前缀的一种）。
+ *     产物里不认识的 external 与平台实现符号必须失败（反向）。内联的
+ *     `import { type X }` 说明符会被擦除，不算 value 导入。
+ *  5. 浏览器里没有 Node 内置模块。判定来自 `node:module` 的 `builtinModules`，
+ *     并同时接受「裸名」与「只在 `node:` 前缀下存在」的模块（Node 26 的
+ *     `test` / `sqlite` / `sea` / `ffi` 在清单里就是带前缀的）：`require("fs")`、
+ *     `require("fs/promises")`、`require("node:fs")`、`require("node:test")`
+ *     都会被抓到（旧实现只认带 `node:` 前缀的一种）。
  *
- * 缺少产物（`lib/index.js` / `lib/client.js`）只是一条失败项，不是 ENOENT
- * 堆栈：检查必须把**所有**问题聚合打印完再退出。
+ * 缺少产物（`lib/index.js` / `lib/client.js`）、根 `package.json` 不可读、
+ * 源码目录不可读都只是失败项，不是 ENOENT 堆栈：检查必须把**所有**问题聚合
+ * 打印完再退出。
  *
  * 用法：`pnpm pack:check`（会先 build）
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { builtinModules } from 'node:module'
-import { dirname, join, relative, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { PROJECT_ROOT } from './upstream-io.mjs'
+
+/**
+ * 判断本文件是否作为入口被执行（`pnpm pack:check` / `node scripts/check-pack.mjs`）。
+ *
+ * `import.meta.main` 只在较新的 Node 上存在，而 `engines.node` 允许
+ * `^22.19.0 || >=24.0.0`：在 22.19 与 24.0 上它恒为 `undefined`，脚本会
+ * 「什么都不做然后 exit 0」——门禁于是假绿。因此必须有 `process.argv[1]` 回退，
+ * 而不是把 engines 抬到只有新版才有的特性上。
+ * @returns {boolean} 是否直接运行。
+ */
+function isMain() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main
+  const entry = process.argv[1]
+  if (entry === undefined) return false
+  return resolve(entry) === resolve(fileURLToPath(import.meta.url))
+}
 
 /** 打包后必须存在的文件。 */
 export const REQUIRED = [
@@ -212,37 +239,73 @@ function toPosix(path) {
 }
 
 /**
- * 把 exports target 的通配模式转成正则（`*` 匹配任意字符，含 `/`）。
- * @param {string} pattern - 已去掉 `./` 前缀的模式。
- * @returns {RegExp} 锚定正则。
+ * 从 `exports` 的通配 subpath 里取出通配捕获的部分。
+ *
+ * Node 的 `exports` 通配语义：subpath 里**第一个** `*` 之前的静态前缀与之后的
+ * 静态后缀都必须匹配，中间那段就是「捕获」。请求 `./src/index.ts` 命中
+ * `./src/*` 时捕获 `index.ts`，随后 target 里的每个 `*` 都用它替换。
+ * @param {string} pattern - 带单个 `*` 的 subpath（形如 `./src/*`）。
+ * @param {string} requestPath - 带 `./` 前缀的请求路径（形如 `./src/index.ts`）。
+ * @returns {string | null} 捕获到的部分；不匹配时返回 `null`。
  */
-function globToRegExp(pattern) {
-  const escaped = pattern
-    .split('*')
-    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*')
-  return new RegExp(`^${escaped}$`)
+function captureSubpath(pattern, requestPath) {
+  const star = pattern.indexOf('*')
+  if (star === -1) return null
+  const prefix = pattern.slice(0, star)
+  const trailer = pattern.slice(star + 1)
+  if (!requestPath.startsWith(prefix) || !requestPath.endsWith(trailer)) return null
+  // 前缀与后缀不能重叠（例如 pattern `./a*b` 不能匹配 `./ab` 之外的 `./b`）。
+  if (requestPath.length < prefix.length + trailer.length) return null
+  return requestPath.slice(prefix.length, requestPath.length - trailer.length)
 }
 
 /**
  * 递归校验一个 exports target 是否落在发布包里。
  * @param {string} subpath - 出错的 subpath（嵌套条件时用 `#条件` 标注层级）。
+ * @param {string} pattern - 该 subpath 的原始模式（可能含 `*`），递归时保持不变。
  * @param {unknown} target - 字符串、条件对象、嵌套条件或数组 fallback。
  * @param {Set<string>} packed - 发布包内文件集合。
  * @param {string[]} failures - 失败项收集器。
  */
-function validateTarget(subpath, target, packed, failures) {
+function validateTarget(subpath, pattern, target, packed, failures) {
   if (typeof target === 'string') {
     const bare = target.replace(/^\.\//, '')
-    if (target.includes('*')) {
-      const regex = globToRegExp(bare)
-      if (![...packed].some(path => regex.test(path))) {
-        failures.push(`exports["${subpath}"] 的 target ${target} 匹配不到发布包里的任何文件`)
+    const wildcard = pattern.includes('*')
+    if (!wildcard) {
+      if (target.includes('*')) {
+        failures.push(`exports["${subpath}"] 的 target ${target} 含通配符，但 subpath 没有 "*" 可捕获`)
+        return
+      }
+      if (!packed.has(bare)) {
+        failures.push(`exports["${subpath}"] 的 target ${target} 不在发布包里`)
       }
       return
     }
-    if (!packed.has(bare)) {
-      failures.push(`exports["${subpath}"] 的 target ${target} 不在发布包里`)
+    // 通配 subpath：target 若不是通配串，就是一个固定文件；否则必须做
+    // 「捕获 → 替换 → 存在」三连，而不是只问 target 的 glob 能否匹配到东西。
+    if (!target.includes('*')) {
+      if (!packed.has(bare)) {
+        failures.push(`exports["${subpath}"] 的 target ${target} 不在发布包里`)
+      }
+      return
+    }
+    const missing = []
+    let matched = 0
+    for (const path of packed) {
+      const captured = captureSubpath(pattern, `./${path}`)
+      if (captured === null) continue
+      matched += 1
+      const replaced = target.split('*').join(captured).replace(/^\.\//, '')
+      if (!packed.has(replaced)) missing.push(replaced)
+    }
+    if (matched === 0) {
+      failures.push(`exports["${subpath}"] 的通配 subpath 匹配不到发布包里的任何文件`)
+      return
+    }
+    if (missing.length > 0) {
+      const preview = missing.slice(0, 5).join(', ')
+      failures.push(`exports["${subpath}"] 的 target ${target} 把 ${missing.length} 个 subpath 映射到`
+        + `发布包里不存在的文件：${preview}${missing.length > 5 ? ' …' : ''}`)
     }
     return
   }
@@ -251,12 +314,12 @@ function validateTarget(subpath, target, packed, failures) {
     return
   }
   if (Array.isArray(target)) {
-    for (const item of target) validateTarget(subpath, item, packed, failures)
+    for (const item of target) validateTarget(subpath, pattern, item, packed, failures)
     return
   }
   if (typeof target === 'object') {
     for (const [condition, nested] of Object.entries(target)) {
-      validateTarget(`${subpath}#${condition}`, nested, packed, failures)
+      validateTarget(`${subpath}#${condition}`, pattern, nested, packed, failures)
     }
     return
   }
@@ -265,21 +328,26 @@ function validateTarget(subpath, target, packed, failures) {
 
 /**
  * 递归列出目录下的 TypeScript 源文件。
+ * @param {string} root - 项目根（用于把失败项里的路径写成仓库相对路径）。
  * @param {string} directory - 起始目录。
- * @param {string[]} out - 收集结果的集合。
+ * @param {string[]} failures - 失败项收集器（不可读的目录聚合为失败项）。
+ * @param {string[]} [out] - 收集结果的集合。
  * @returns {string[]} 源文件绝对路径。
  */
-function sourceFiles(directory, out = []) {
+function sourceFiles(root, directory, failures, out = []) {
   let entries
   try {
     entries = readdirSync(directory, { withFileTypes: true })
-  } catch {
+  } catch (error) {
+    // 旧实现静默 `return out`：目录不可读时 value 导入清单为空，
+    // 「平台模块必须保持 external」的正向断言就变成了空转。
+    failures.push(`无法读取客户端源码目录 ${toPosix(relative(root, directory))}：${error.message}`)
     return out
   }
   for (const entry of entries) {
     const absolute = join(directory, entry.name)
     if (entry.isDirectory()) {
-      sourceFiles(absolute, out)
+      sourceFiles(root, absolute, failures, out)
       continue
     }
     if (entry.isFile() && /\.(?:ts|tsx|mts|cts)$/.test(entry.name)) out.push(absolute)
@@ -288,7 +356,29 @@ function sourceFiles(directory, out = []) {
 }
 
 /**
- * 收集源码里以 **value** 形式导入的模块标识（`import type` 不算）。
+ * 判断一个 `import` / `export` 的「子句」是否只包含类型说明符。
+ *
+ * TypeScript 会擦除内联 `type` 说明符：`import { type A, type B as C } from 'x'`
+ * 构建后没有任何 `require('x')`。若把它当成 value 导入，「平台模块必须保持
+ * external」的正向断言会误报「被内联」，于是唯一的出路只能是给产物塞一个
+ * 假 require —— 那是在为错误的东西改代码。
+ * @param {string} clause - `import` / `export` 关键字与 `from` 之间的部分。
+ * @returns {boolean} 是否纯类型导入。
+ */
+function isTypeOnlyClause(clause) {
+  const trimmed = clause.trim()
+  // `import type { A } from 'x'` / `export type { A } from 'x'`。
+  if (/^type\b/.test(trimmed)) return true
+  const braces = /^\{([\s\S]*)\}$/.exec(trimmed)
+  if (braces === null) return false
+  const specifiers = braces[1].split(',').map(specifier => specifier.trim()).filter(Boolean)
+  if (specifiers.length === 0) return false
+  return specifiers.every(specifier => /^type\s[^,\s]+(?:\s+as\s[^,\s]+)?$/.test(specifier))
+}
+
+/**
+ * 收集源码里以 **value** 形式导入的模块标识（`import type` 与内联
+ * `type` 说明符都不算）。
  *
  * 这些是构建后必须保持 external 的候选：若 bundler 把它们内联，
  * 产物里就不会出现对应的 `require()`。
@@ -298,16 +388,26 @@ function sourceFiles(directory, out = []) {
  */
 function valueImportsOf(root, failures) {
   const specifiers = new Set()
+  // 子句必须按**形状**匹配：`export const x = …` 这类声明也会以 `export `
+  // 开头，若用 `[\s\S]*?from` 偷懒，它会把下一条 `import … from 'x'` 吞进
+  // 自己的子句里，于是 `import { type A } from 'ui-slots'` 被误判成 value 导入。
+  const named = String.raw`\{[\s\S]*?\}`
+  const namespace = String.raw`\*(?:\s+as\s+[\w$]+)?`
+  const typeOnly = String.raw`type\s+[^\n;]+`
+  const defaultImport = String.raw`[\w$]+(?:\s*,\s*(?:${named}|${namespace}))?`
+  const clause = String.raw`(?:${named}|${namespace}|${typeOnly}|${defaultImport})`
+  // 副作用导入与动态导入 / require 天然是 value 导入。
   const patterns = [
-    // `import … from 'x'` / `export … from 'x'`（排除语句级 `import type`）。
-    /^\s*(?:import|export)\s+(?!type\b)[\s\S]*?\bfrom\s*['"]([^'"]+)['"]/gm,
-    // 副作用导入：`import 'x'`。
-    /^\s*import\s*['"]([^'"]+)['"]/gm,
-    // 动态导入与 require。
-    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-    /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    {
+      pattern: new RegExp(String.raw`^\s*(?:import|export)\s+(${clause})\s*from\s*['"]([^'"]+)['"]`, 'gm'),
+      clause: 1,
+      specifier: 2,
+    },
+    { pattern: /^\s*import\s*['"]([^'"]+)['"]/gm, specifier: 1 },
+    { pattern: /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g, specifier: 1 },
+    { pattern: /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g, specifier: 1 },
   ]
-  for (const file of sourceFiles(join(root, 'src', 'client'))) {
+  for (const file of sourceFiles(root, join(root, 'src', 'client'), failures)) {
     let source
     try {
       source = withoutComments(readFileSync(file, 'utf8'))
@@ -315,8 +415,11 @@ function valueImportsOf(root, failures) {
       failures.push(`无法读取客户端源码 ${toPosix(relative(root, file))}：${error.message}`)
       continue
     }
-    for (const pattern of patterns) {
-      for (const match of source.matchAll(pattern)) specifiers.add(match[1])
+    for (const { pattern, clause, specifier } of patterns) {
+      for (const match of source.matchAll(pattern)) {
+        if (clause !== undefined && isTypeOnlyClause(match[clause])) continue
+        specifiers.add(match[specifier])
+      }
     }
   }
   return specifiers
@@ -332,13 +435,22 @@ function requiredSpecifiers(source) {
 }
 
 /**
+ * Node 内置模块名集合（裸名）。
+ *
+ * Node 26 的 `builtinModules` 里既有 `fs` 这样的裸名，也有 `node:test`、
+ * `node:sqlite`、`node:sea`、`node:ffi` 这种**只带前缀**存在的条目 —— 它们
+ * 没有裸名形式。旧实现先剥 `node:` 再用 `includes(bare)` 查，于是
+ * `require("node:test")` 认不出来（也不认裸 `test`）。两边都归一化即可。
+ */
+const BUILTIN_NAMES = new Set(builtinModules.map(name => name.replace(/^node:/, '')))
+
+/**
  * 判定一个模块标识是否是 Node 内置模块（含 `node:` 前缀与子路径）。
  * @param {string} specifier - 模块标识。
  * @returns {boolean} 是否内置。
  */
 function isBuiltin(specifier) {
-  const bare = specifier.replace(/^node:/, '')
-  return builtinModules.includes(bare)
+  return BUILTIN_NAMES.has(specifier.replace(/^node:/, ''))
 }
 
 /**
@@ -351,7 +463,14 @@ export function checkPack(options = {}) {
   const failures = []
   const notes = []
 
-  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  // 根清单是后面所有检查的输入；不可读时也要作为失败项返回，而不是 ENOENT 堆栈。
+  let manifest
+  try {
+    manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  } catch (error) {
+    failures.push(`无法读取根 package.json：${error.message}`)
+    return { failures, notes, packed: new Set() }
+  }
 
   // ── 1. files 覆盖集合 ─────────────────────────────────────────────────
   const packed = new Set()
@@ -368,7 +487,7 @@ export function checkPack(options = {}) {
   // ── 2. exports 的可解析性（递归到每个 string target）──────────────────
   for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
     if (subpath === './package.json') continue
-    validateTarget(subpath, target, packed, failures)
+    validateTarget(subpath, subpath, target, packed, failures)
   }
 
   // ── 3. Host 产物 ──────────────────────────────────────────────────────
@@ -376,19 +495,25 @@ export function checkPack(options = {}) {
   if (!existsSync(hostPath)) {
     failures.push('缺少 Host 产物 lib/index.js，无法检查 @deepseek-ai/schemastery 是否被打包')
   } else {
-    const hostSize = statSync(hostPath).size
-    if (hostSize > HOST_BUNDLE_LIMIT) {
-      failures.push(`lib/index.js 体积 ${hostSize} B 超过上限 ${HOST_BUNDLE_LIMIT} B，`
-        + '可能把 @deepseek-ai/schemastery 或 @deepseek-ai/cordis 打包进来了')
-    } else {
-      notes.push(`lib/index.js ${hostSize} B`)
-    }
-    const hostSource = readFileSync(hostPath, 'utf8')
-    // `@deepseek-ai/cordis` 在 Host 半边只是类型导入（`import type`），会被擦除，
-    // 所以只要求 schemastery 保持 external。
-    if (!hostSource.includes('"@deepseek-ai/schemastery"')
-      && !hostSource.includes("'@deepseek-ai/schemastery'")) {
-      failures.push('lib/index.js 里没有对 @deepseek-ai/schemastery 的 import —— 它可能被打包了')
+    // 存在与可读是两件事：`lib/index.js` 是目录、或被并发清理时，
+    // statSync/readFileSync 会抛 EISDIR/ENOENT —— 必须是失败项，不是堆栈。
+    try {
+      const hostSize = statSync(hostPath).size
+      if (hostSize > HOST_BUNDLE_LIMIT) {
+        failures.push(`lib/index.js 体积 ${hostSize} B 超过上限 ${HOST_BUNDLE_LIMIT} B，`
+          + '可能把 @deepseek-ai/schemastery 或 @deepseek-ai/cordis 打包进来了')
+      } else {
+        notes.push(`lib/index.js ${hostSize} B`)
+      }
+      const hostSource = readFileSync(hostPath, 'utf8')
+      // `@deepseek-ai/cordis` 在 Host 半边只是类型导入（`import type`），会被擦除，
+      // 所以只要求 schemastery 保持 external。
+      if (!hostSource.includes('"@deepseek-ai/schemastery"')
+        && !hostSource.includes("'@deepseek-ai/schemastery'")) {
+        failures.push('lib/index.js 里没有对 @deepseek-ai/schemastery 的 import —— 它可能被打包了')
+      }
+    } catch (error) {
+      failures.push(`无法读取 Host 产物 lib/index.js：${error.message}`)
     }
   }
 
@@ -397,52 +522,56 @@ export function checkPack(options = {}) {
   if (!existsSync(clientPath)) {
     failures.push('缺少客户端产物 lib/client.js，无法检查平台模块是否被内联')
   } else {
-    const clientSource = readFileSync(clientPath, 'utf8')
-    // 去注释后再判断：注释里提到 `react.development` / `SlotCore` 是正常的
-    // （源码注释解释过为什么必须 external），只有可执行代码里的才是真相。
-    const code = withoutComments(clientSource)
-    for (const marker of CLIENT_FORBIDDEN_MARKERS) {
-      if (code.includes(marker)) failures.push(`lib/client.js 里出现了 ${marker} —— React 被重复打包`)
-    }
-    if (!clientSource.includes('__ModuleLoader__')) {
-      failures.push('lib/client.js 不是 ModuleLoader 闭包格式')
-    }
-
-    const required = requiredSpecifiers(code)
-    for (const specifier of required) {
-      if (isBuiltin(specifier)) {
-        failures.push(`lib/client.js 里 require 了 Node 内置模块 "${specifier}" —— 浏览器无法加载`)
+    try {
+      const clientSource = readFileSync(clientPath, 'utf8')
+      // 去注释后再判断：注释里提到 `react.development` / `SlotCore` 是正常的
+      // （源码注释解释过为什么必须 external），只有可执行代码里的才是真相。
+      const code = withoutComments(clientSource)
+      for (const marker of CLIENT_FORBIDDEN_MARKERS) {
+        if (code.includes(marker)) failures.push(`lib/client.js 里出现了 ${marker} —— React 被重复打包`)
       }
-    }
-
-    // 反向：产物里的 external 必须在平台模块清单内，否则清单会静默漂移。
-    for (const specifier of new Set(required)) {
-      if (isBuiltin(specifier) || PLATFORM_MODULES.includes(specifier)) continue
-      failures.push(`lib/client.js external 了未声明的模块 "${specifier}" —— 平台模块清单需要更新`)
-    }
-
-    // 正向：源码里 value 导入的平台模块必须仍然以 require() 出现。
-    for (const specifier of valueImportsOf(root, failures)) {
-      if (!PLATFORM_MODULES.includes(specifier)) continue
-      if (!required.includes(specifier)) {
-        failures.push(`平台模块 "${specifier}" 在源码里是 value 导入，但产物里没有 require("${specifier}") —— 它被内联了`)
+      if (!clientSource.includes('__ModuleLoader__')) {
+        failures.push('lib/client.js 不是 ModuleLoader 闭包格式')
       }
-    }
 
-    // 反向：平台实现的符号不得出现在产物里（注释已剥掉）。
-    for (const { module, marker } of PLATFORM_IMPLEMENTATION_MARKERS) {
-      if (code.includes(marker)) {
-        failures.push(`lib/client.js 里出现了 ${module} 的实现（${marker}）—— 它被内联而不是 external`)
+      const required = requiredSpecifiers(code)
+      for (const specifier of required) {
+        if (isBuiltin(specifier)) {
+          failures.push(`lib/client.js 里 require 了 Node 内置模块 "${specifier}" —— 浏览器无法加载`)
+        }
       }
-    }
 
-    notes.push(`lib/client.js ${(statSync(clientPath).size / 1024).toFixed(1)} kB`)
+      // 反向：产物里的 external 必须在平台模块清单内，否则清单会静默漂移。
+      for (const specifier of new Set(required)) {
+        if (isBuiltin(specifier) || PLATFORM_MODULES.includes(specifier)) continue
+        failures.push(`lib/client.js external 了未声明的模块 "${specifier}" —— 平台模块清单需要更新`)
+      }
+
+      // 正向：源码里 value 导入的平台模块必须仍然以 require() 出现。
+      for (const specifier of valueImportsOf(root, failures)) {
+        if (!PLATFORM_MODULES.includes(specifier)) continue
+        if (!required.includes(specifier)) {
+          failures.push(`平台模块 "${specifier}" 在源码里是 value 导入，但产物里没有 require("${specifier}") —— 它被内联了`)
+        }
+      }
+
+      // 反向：平台实现的符号不得出现在产物里（注释已剥掉）。
+      for (const { module, marker } of PLATFORM_IMPLEMENTATION_MARKERS) {
+        if (code.includes(marker)) {
+          failures.push(`lib/client.js 里出现了 ${module} 的实现（${marker}）—— 它被内联而不是 external`)
+        }
+      }
+
+      notes.push(`lib/client.js ${(statSync(clientPath).size / 1024).toFixed(1)} kB`)
+    } catch (error) {
+      failures.push(`无法读取客户端产物 lib/client.js：${error.message}`)
+    }
   }
 
   return { failures, notes, packed }
 }
 
-if (import.meta.main) {
+if (isMain()) {
   const { failures, notes, packed } = checkPack()
   console.log(`files 覆盖：${packed.size} 个文件`)
   for (const note of notes) console.log(`  ${note}`)

@@ -128,13 +128,19 @@ test('Host schema 字段名 === Client 字段名', () => {
 })
 
 test('设置卡片的每个写入口都用字段常量，不用裸字面量', () => {
-  // 真正决定「写到 Host 哪个键」的是 setAutoExpandSetting 的实参，
-  // 而不是常量声明处。只守住声明处时，写入口写错一个字仍然静默失败：
+  // 真正决定「写到 Host 哪个键」的是写入口的实参，而不是常量声明处。
+  // 只守住声明处时，写入口写错一个字仍然静默失败：
   // 设置页能拨、Host 收到一个不认识的键、值不生效、控制台无报错。
+  //
+  // Task 9 把卡片里的写入集中到 `applySetting(field, value)`（它 await 结果
+  // 并显示可访问错误），因此这里守两层：
+  //  1. 卡片里每个 `applySetting(...)` 的实参必须是 `XXX_FIELD` 常量；
+  //  2. `applySetting` 内部必须把字段名原样转给 `setAutoExpandSetting` ——
+  //     否则「常量 → 实际写入」的链路可以再被一个字面量截断。
   const card = read('src/client/settings-card.tsx')
-  const calls = [...card.matchAll(/setAutoExpandSetting\(\s*([A-Z_]+|'[^']*')/g)]
+  const calls = [...card.matchAll(/applySetting\(\s*([A-Z_]+|'[^']*')/g)]
     .map(match => match[1])
-  assert.ok(calls.length > 0, '没有找到任何 setAutoExpandSetting 调用，检查提取正则')
+  assert.ok(calls.length > 0, '没有找到任何 applySetting 调用，检查提取正则')
   const literals = calls.filter(arg => arg.startsWith('\''))
   assert.deepEqual(literals, [],
     `写入口必须用字段常量而不是裸字面量，发现：${literals.join(', ')}`)
@@ -142,6 +148,8 @@ test('设置卡片的每个写入口都用字段常量，不用裸字面量', ()
   for (const arg of calls) {
     assert.match(arg, /^[A-Z][A-Z_]*_FIELD$/, `写入口参数不像字段常量：${arg}`)
   }
+  assert.match(card, /setAutoExpandSetting\(\s*field\s*,\s*value\s*\)/,
+    'applySetting 必须把字段名原样转给 setAutoExpandSetting')
 })
 
 test('两端都默认开启（默认值必须一致）', () => {

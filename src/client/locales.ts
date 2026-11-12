@@ -86,6 +86,9 @@ export const zh = {
   heightHistoryDesc: '开启后，已结束轮次的操作组也使用上面的高度设置。',
   gatedByHeightUnlimited: '「不限制高度」已开启，百分比不生效',
   heightIdle: '「自动展开操作组」已关闭，此设置暂不生效。',
+  // 卡片级保存失败提示。写入是**立即生效**的：Host 拒绝或传输异常时没有
+  // 官方表单的「保存」按钮可以重试，只能在这里说明「这次修改没有落地」。
+  saveFailed: '设置未能保存，请重试',
   groupWorkGroup: '操作组',
   groupReasoning: '思考',
   groupTool: '工具',
@@ -132,6 +135,7 @@ export const en = {
   heightHistoryDesc: 'Also apply the height above to process groups in finished turns.',
   gatedByHeightUnlimited: '"No height limit" is on, so the percentage has no effect',
   heightIdle: '"Auto-expand process groups" is off, so this setting has no effect yet.',
+  saveFailed: 'The setting could not be saved; try again',
   groupWorkGroup: 'Process group',
   groupReasoning: 'Reasoning',
   groupTool: 'Tools',

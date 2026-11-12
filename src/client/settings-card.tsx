@@ -39,7 +39,7 @@
  *
  * 不把依赖关系显示出来，UI 就在撒谎——用户会反复拨弄一个毫无反应的控件。
  */
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconInfoOutlineRegular, Menu, SettingsValueField, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -52,7 +52,7 @@ import {
   INSPECT_BUTTON_HIDE_SCOPE_FIELD,
   REASONING_AUTO_EXPAND_FIELD, REASONING_COLLAPSE_TIMING_FIELD,
   TOOL_AUTO_EXPAND_FIELD, TOOL_COLLAPSE_TIMING_FIELD,
-  setAutoExpandSetting, useAutoExpandSettings,
+  setAutoExpandSetting, useAutoExpandSettings, type AutoExpandSettings,
 } from './settings.ts'
 import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
 import { deriveSettingsCardState, type SelectRowState } from './settings-card-state.ts'
@@ -88,6 +88,24 @@ const SCOPE_LABEL_KEYS: Record<InspectButtonHideScope, SettingsKey> = {
  * 与设计文档 §6.1.2 一致。
  */
 const WARN_BELOW_PERCENT = 10
+
+/**
+ * 判断一段草稿是否是「非法数字」（非数字 / 负数 / 非有限值）。
+ *
+ * 判据与 `NumberRow` 的 `commit` **逐字一致**，单独提出来是因为它还要回答
+ * 另一个问题：「失焦后能不能用快照里的旧值重同步草稿？」
+ *
+ * 答案是不能——非法草稿是用户尚未修正的输入，静默换回旧值会让用户以为输入
+ * 被吞掉，红字也会一起消失。修正成合法值后，重同步自然恢复。
+ * @param draft - 输入框里的原始文本。
+ * @returns 草稿非法时为真。
+ */
+function isInvalidDraft(draft: string): boolean {
+  const trimmed = draft.trim()
+  if (trimmed === '') return false
+  const num = Number(trimmed)
+  return !Number.isFinite(num) || num < 0
+}
 
 /**
  * 一行开关：名称 + 描述 + 右侧 Switch。
@@ -143,10 +161,27 @@ function SelectRow<T extends string>({ title, description, value, options, onCha
 }) {
   const [open, setOpen] = useState(false)
   const selectedLabel = options.find(option => option.id === value)?.label ?? ''
+  /**
+   * 行标题与当前值的稳定 id。
+   *
+   * 两个时机行的**当前值相同**（都可能是「下一批操作出现时」），只靠按钮
+   * 文本做 accessible name 时屏幕阅读器无法区分。`aria-labelledby` 把
+   * 「行标题 + 当前值」一起算进名称，两行就各不相同。
+   */
+  const titleId = useId()
+  const valueId = useId()
+  // X-03：菜单展开期间行被**外部**锁定（例如 Host 快照把操作组关掉）时，
+  // 行已 `disabled`，但残留的菜单选项仍可点 —— 点到就会写入一个已被门控的
+  // 值。锁定一旦生效就收起菜单。
+  useEffect(() => {
+    if (locked !== undefined) setOpen(false)
+  }, [locked])
   return (
     <div className={css.row}>
       <div className={css.rowText}>
-        <div className={locked === undefined ? css.title : `${css.title} ${css.gated}`}>{title}</div>
+        <div id={titleId} className={locked === undefined ? css.title : `${css.title} ${css.gated}`}>
+          {title}
+        </div>
         <div className={locked === undefined ? css.desc : `${css.desc} ${css.gated}`}>{description}</div>
       </div>
       <Menu
@@ -163,11 +198,12 @@ function SelectRow<T extends string>({ title, description, value, options, onCha
             className={css.selector}
             aria-haspopup="menu"
             aria-expanded={open}
+            aria-labelledby={`${titleId} ${valueId}`}
             disabled={locked !== undefined}
             {...locked === undefined ? {} : { title: locked.hint }}
             onClick={() => { setOpen(next => !next) }}
           >
-            {selectedLabel}
+            <span id={valueId}>{selectedLabel}</span>
             <IconChevronDownOutlineRegular className={css.chevron} />
           </button>
         )}
@@ -239,11 +275,12 @@ function NumberRow({
 }) {
   const [draft, setDraft] = useState(String(value))
   const [focused, setFocused] = useState(false)
-  // 非聚焦时跟随外部值（例如设置被重置，或 Host 回滚）。
-  // 聚焦时必须保留草稿，否则用户打字打到一半会被外部值覆盖。
+  // 非聚焦时跟随外部值（例如设置被重置，或 Host 对账）。
+  // 聚焦时必须保留草稿，否则用户打字打到一半会被外部值覆盖；
+  // **非法草稿即使在失焦后也不重同步**——见 `isInvalidDraft`。
   useEffect(() => {
     if (focused) return
-    setDraft(String(value))
+    setDraft(current => (isInvalidDraft(current) ? current : String(value)))
   }, [value, focused])
   /**
    * 解析草稿。
@@ -289,9 +326,14 @@ function NumberRow({
    *
    * ## 提交后把草稿对齐到权威值
    *
-   * `writeOptimistic` 是先同步改快照、再异步写 Host、失败时回滚。
-   * 若只依赖 `useEffect` 同步草稿，被 Host 拒绝的值会短暂留在框里；
-   * 且 `next === value` 的相等短路会让 `"007"` 这类草稿永远不回正。
+   * 提交时立刻把草稿写成 `next`：`"007"` 这类草稿会回到数值形态，而
+   * `next === value` 的相等短路也不会留下一个永远不会回正的文本。
+   *
+   * 真正的权威对账**不在这里**：`writeOptimistic` 只做立即投影，Host 拒绝
+   * 由官方 `recover` 对账；未被接受的写入（含传输异常）由
+   * `setAutoExpandSetting` 从 form 的**当前权威快照**对账一次，并用写入序号
+   * 保证只有最新一次写入的失败才有资格对账。外部值真正变化时，上面的
+   * `useEffect` 负责让草稿跟随（非法草稿除外）。
    */
   const commit = (): void => {
     if (invalid) return
@@ -418,6 +460,47 @@ function Section({ id, title, divider, children }: {
 export function SettingsCard({ t }: SettingsCardProps) {
   const settings = useAutoExpandSettings()
   const state = deriveSettingsCardState(settings)
+  /**
+   * 最近一次写入是否未被接受（Host 拒绝或传输异常）。
+   *
+   * 本卡片是**立即生效**的：没有「保存」按钮可以重试，所以失败必须当场
+   * 用 `role="alert"` 说出来，不能静默停在乐观值上。下一次写入开始时清除。
+   */
+  const [saveFailed, setSaveFailed] = useState(false)
+  /**
+   * 本地写入序号：只有**最新一次**写入的失败才有资格报告错误。
+   *
+   * 与 `settings.ts` 的 `writeSeq` 同构。快速连点时 A、B 两次写入会先后
+   * 结算；若 A 的失败晚于 B 的成功落地，无条件 `setSaveFailed(true)` 会让
+   * 一个已经不成立的错误留在页面上。
+   */
+  const writeSeq = useRef(0)
+  /**
+   * 所有写入口的唯一通道。
+   *
+   * **必须 await**：`setAutoExpandSetting` 返回「Host 是否接受」，只有等它
+   * 结算完才知道要不要报错。`writeOptimistic` 自身吞掉传输异常并返回
+   * `false`，这里再兜一层 `try/catch`，保证任何拒绝/异常都变成可见提示，
+   * 而不是未处理的 promise rejection。
+   * @param field - 设置字段名。
+   * @param value - 新值。
+   * @returns 写入结算完成后 resolve（永不 reject）。
+   */
+  async function applySetting<Field extends keyof AutoExpandSettings>(
+    field: Field,
+    value: AutoExpandSettings[Field],
+  ): Promise<void> {
+    const seq = ++writeSeq.current
+    setSaveFailed(false)
+    let accepted = false
+    try {
+      accepted = await setAutoExpandSetting(field, value)
+    } catch {
+      accepted = false
+    }
+    // 过期的失败放手：更新的写入已经开始，它自己会对结果负责。
+    if (!accepted && seq === writeSeq.current) setSaveFailed(true)
+  }
   /** 分组标题的 `id` 前缀，用于 `aria-labelledby` 与 `<h3>` 的配对。 */
   const sectionId = useId()
   // 操作组关闭时，后四行共用这条说明。
@@ -445,12 +528,17 @@ export function SettingsCard({ t }: SettingsCardProps) {
   }))
   return (
     <div className={css.stack}>
+      {/* 保存失败提示：`role="alert"` 让屏幕阅读器立即播报，而不是只有
+          视觉用户能看到的一行字。 */}
+      {saveFailed && (
+        <p className={css.saveError} role="alert">{t('saveFailed' as SettingsKey)}</p>
+      )}
       <Section id={`${sectionId}-workgroup`} title={t('groupWorkGroup' as SettingsKey)} divider={false}>
         <SwitchRow
           title={t('workGroupTitle' as SettingsKey)}
           description={t('workGroupDesc' as SettingsKey)}
           checked={state.workGroup.checked}
-          onChange={next => { void setAutoExpandSetting(GROUP_AUTO_EXPAND_FIELD, next) }}
+          onChange={next => { void applySetting(GROUP_AUTO_EXPAND_FIELD, next) }}
           {...state.workGroup.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
         />
       </Section>
@@ -460,7 +548,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
           title={t('reasoningTitle' as SettingsKey)}
           description={state.reasoning.gatedText ? gatedByWorkGroup : t('reasoningDesc' as SettingsKey)}
           checked={state.reasoning.checked}
-          onChange={next => { void setAutoExpandSetting(REASONING_AUTO_EXPAND_FIELD, next) }}
+          onChange={next => { void applySetting(REASONING_AUTO_EXPAND_FIELD, next) }}
           {...state.reasoning.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
         />
         <SelectRow
@@ -470,7 +558,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
             : timingText(state.reasoningTiming.gate, 'gatedByReasoning')}
           value={settings.reasoningCollapseTiming}
           options={timingOptions}
-          onChange={next => { void setAutoExpandSetting(REASONING_COLLAPSE_TIMING_FIELD, next) }}
+          onChange={next => { void applySetting(REASONING_COLLAPSE_TIMING_FIELD, next) }}
           {...state.reasoningTiming.locked
             ? { locked: { hint: timingText(state.reasoningTiming.gate, 'gatedByReasoning') } }
             : {}}
@@ -482,7 +570,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
           title={t('toolTitle' as SettingsKey)}
           description={state.tool.gatedText ? gatedByWorkGroup : t('toolDesc' as SettingsKey)}
           checked={state.tool.checked}
-          onChange={next => { void setAutoExpandSetting(TOOL_AUTO_EXPAND_FIELD, next) }}
+          onChange={next => { void applySetting(TOOL_AUTO_EXPAND_FIELD, next) }}
           {...state.tool.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
         />
         <SelectRow
@@ -492,7 +580,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
             : timingText(state.toolTiming.gate, 'gatedByTool')}
           value={settings.toolCollapseTiming}
           options={timingOptions}
-          onChange={next => { void setAutoExpandSetting(TOOL_COLLAPSE_TIMING_FIELD, next) }}
+          onChange={next => { void applySetting(TOOL_COLLAPSE_TIMING_FIELD, next) }}
           {...state.toolTiming.locked
             ? { locked: { hint: timingText(state.toolTiming.gate, 'gatedByTool') } }
             : {}}
@@ -504,7 +592,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
           description={scopeDescription(settings.inspectButtonHideScope, state.inspectScopeIdle, t)}
           value={settings.inspectButtonHideScope}
           options={scopeOptions}
-          onChange={next => { void setAutoExpandSetting(INSPECT_BUTTON_HIDE_SCOPE_FIELD, next) }}
+          onChange={next => { void applySetting(INSPECT_BUTTON_HIDE_SCOPE_FIELD, next) }}
         />
       </Section>
 
@@ -517,7 +605,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
             ? t('heightIdle' as SettingsKey)
             : t('heightUnlimitedDesc' as SettingsKey)}
           checked={state.heightUnlimited.checked}
-          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_UNLIMITED_FIELD, next) }}
+          onChange={next => { void applySetting(GROUP_HEIGHT_UNLIMITED_FIELD, next) }}
         />
         {/* 后两项与上面的开关一样**各自独占整行**——不再两列并排。
             三行因此与卡片其它行完全同构（横向开关行 + 纵向字段行），
@@ -537,7 +625,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
           negativeLabel={t('heightPercentNegative' as SettingsKey)}
           overriddenLabel={t('heightOverridden' as SettingsKey)}
           resetLabel={t('heightReset' as SettingsKey)}
-          onCommit={next => { void setAutoExpandSetting(GROUP_HEIGHT_PERCENT_FIELD, next) }}
+          onCommit={next => { void applySetting(GROUP_HEIGHT_PERCENT_FIELD, next) }}
           {...state.heightPercent.locked
             ? { locked: { hint: t('gatedByHeightUnlimited' as SettingsKey) } }
             : {}}
@@ -546,7 +634,7 @@ export function SettingsCard({ t }: SettingsCardProps) {
           title={t('heightHistoryTitle' as SettingsKey)}
           description={t('heightHistoryDesc' as SettingsKey)}
           checked={state.heightHistory.checked}
-          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_HISTORY_FIELD, next) }}
+          onChange={next => { void applySetting(GROUP_HEIGHT_HISTORY_FIELD, next) }}
         />
       </Section>
     </div>

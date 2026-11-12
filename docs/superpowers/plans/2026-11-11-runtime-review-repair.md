@@ -396,7 +396,7 @@ git commit -m "fix: 修复设置卡草稿反馈与可访问性"
 
 **Interfaces:**
 - Consumes: Tasks 8–9 的设置行为。
-- Produces: `MAX_GROUP_HEIGHT_PERCENT = Number.MAX_VALUE / 4` 与 `isValidGroupHeightPercent(value: number): boolean`；Host schema 用 `z.transform` + `z.ValidationError` 拒绝 NaN/Infinity/溢出，UI 与 groupHeight 共用判据。
+- Produces: `MAX_GROUP_HEIGHT_PERCENT = Number.MAX_VALUE / 4` 与 `isValidGroupHeightPercent(value: number): boolean`；**兼容性裁决（取代早先的严格 Host schema 决定）**：Host schema 对存量值宽容解析（不在激活期用 `z.transform` / `z.ValidationError` 拒绝），`setAutoExpandSetting` 在新的非法高度写入投影前拒绝，UI 草稿判定与 `groupHeight` 渲染兜底共用判据。
 
 - [ ] **Step 1: 写失败边界与契约测试**
 
@@ -409,7 +409,7 @@ Expected: 非有限 schema 接受、派生溢出及缺失契约按预期失败�
 
 - [ ] **Step 3: 实现共享数值判据与维护加固**
 
-schema 使用 `z.transform` 和 `z.ValidationError`，不是不存在的 refine；UI/schema/groupHeight 共用有限派生判据。settings.sync 改共享键浅比较，en 加 `satisfies Record<SettingsKey,string>`，去掉 configForms 双重断言。Host apply 若已满足晚到/清理/重复进入契约则只补测试；只有测试证明泄漏或重复注册才修改 apply。
+schema 只做类型与默认值，**绝不在激活期抛错**（早先的 `z.transform` + `z.ValidationError` 与 `z.number().min(0)` 均已撤销）；`setAutoExpandSetting` 在乐观投影之前拒绝新的非法高度写入；UI/schema/groupHeight 共用有限派生判据，`groupHeight()` 对存量非法值不生成内联样式。settings.sync 改共享键浅比较，en 加 `satisfies Record<SettingsKey,string>`，去掉 configForms 双重断言。Host apply 若已满足晚到/清理/重复进入契约则只补测试；只有测试证明泄漏或重复注册才修改 apply。
 
 - [ ] **Step 4: 验证**
 

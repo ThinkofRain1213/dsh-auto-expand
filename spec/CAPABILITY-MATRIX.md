@@ -149,9 +149,14 @@
 > `anchorSeq` 表达**单条操作**（每节点唯一），但**必须过滤未开始的成员**
 > （见上一段）。两者解决的是不同问题，缺一不可。
 >
-> ⚠️ `step` 在 `result` 阶段**不存在**（`ToolResultNode` 不继承 `ToolCallHead`），
-> 因此插件侧用 `useRef` 把它固定下来（`useStableToolStep`）。否则工具一完成就会被
-> 判为「非最新」而错误收起——真机已复现并修复。详见 `P8-PLAN.md` §2.3.1。
+> ⚠️ `step` 在 `result` 阶段**不再来自 `data.root.step`**（`ToolResultNode` 不继承
+> `ToolCallHead`）。插件改由 `stepOfNode()` 按 `location → start 字段 → undefined`
+> 派生：`location.kind === 'step'` 优先（引擎坐标，全阶段稳定），缺失时回退
+> `assistant-step → data.step` / `tool-call → data.root.step`，仍未知则返回
+> `undefined` 并 fail-open（视为「最新一批」，保持展开）。**不存在 `locationStep = 0`
+> 的兜底**：`0` 会被判成「非最新」而误收起。早期用渲染期 `useRef` 固定 step 的
+> `useStableToolStep` 已删除——ref 只在同一组件实例里活着，分页/虚拟滚动/整轮
+> 折叠都会卸载重建它。详见 `P8-PLAN.md` §2.3.1。
 
 **默认值**：思考与工具都是 **3（下一批操作出现时）**。
 
@@ -172,7 +177,7 @@ group      = enabled
 | 信号 | 思考 | 工具 |
 |---|---|---|
 | `done` | `!running`（非流式尾部） | `'kind' in node.data.root`（`result` 阶段） |
-| `isLatestBatch`（step） | ✅ `data.step` | ✅ `data.root.step`（`result` 阶段用 `useRef` 固定） |
+| `isLatestBatch`（step） | ✅ `data.step`（`location` 优先） | ✅ `stepOfNode(node)`：`location.step.step` → `data.root.step` → `undefined`（未知 fail-open） |
 | `isLatestNode`（anchorSeq） | ✅ 节点自带 | ✅ 节点自带，但**只有 `started` 为真时才参与判据** |
 | `started` | 恒为真（节点一出现就在流式产出） | `root` 非 `preparing` |
 
@@ -188,7 +193,7 @@ group      = enabled
 | `anchorSeq` 全阶段稳定 | `common.ts:47` 注释「sortable render position」；`chat-snapshot-builder.ts:100` 用它排序 |
 | group 成员列表有序 | `groups.ts:28` 注释「**ordered, non-nested** Node references」 |
 | group 层能拿成员节点数据 | `AutoGroupSeat.tsx` 用动态 key：`props.useChatNode(lastKey, …)` |
-| 工具行的 step | `node.data.root.step`（`ToolCallTree.tsx:111` 的 `node`） |
+| 工具行的 step | `stepOfNode(node)`：`location.kind === 'step'` → `data.root.step`（start 阶段）→ `undefined`（`ToolCallTree.tsx:111` 的 `node`） |
 | 思考行的 step | `node.data.step`（`AssistantChatData.step`） |
 | 思考完成信号 | `AssistantChatData.status: 'running' \| 'settled' \| 'interrupted'` |
 | 工具完成信号 | `ToolCallTree.tsx:11`：`'kind' in block` 即 `result` 阶段 |
@@ -207,8 +212,10 @@ group      = enabled
    统一判据里已含 `groupAuto`，该场景被天然挡住。
 2. **同一节点可能在 `members` 里出现两次**（`NodeReference.groupPart` 区分
    reasoning / response 两半）。同一节点的 `step` 相同，`isLatest` 不受影响。
-3. **取不到 `step` 时保守展开**：`locationStep` 在非 step location 返回 `0`；
-   `stepOfNode` 对不适用的节点返回 `undefined`，`isLatestStep` 视其为最新。
+3. **取不到 `step` 时保守展开**：`stepOfNode` 对不适用/未知的节点返回
+   `undefined`（**不是 `0`**）；`isLatestStep` 把 `step === undefined` 与
+   `latestStep === undefined` 都视为「最新」（fail-open，保持展开）。早期文档
+   所称的 `locationStep = 0` 兜底已不存在。
 4. **自动收起会连带卸载行内浮层**（如图片灯箱）：`ToolRow` 收起时不渲染 children，
    `MessageImage` 的 `useState` 随之销毁。**记录为已知限制**，见 `CHANGELOG.md`。
 

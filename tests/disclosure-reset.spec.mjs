@@ -83,6 +83,9 @@ export function TextShimmer({ children }) {
 }
 export function IconThinkOutlineRegular() {
   return null
+}
+export function JsonBlock({ label }) {
+  return createElement('div', { 'data-testid': 'json-block' }, label)
 }`
 
 /** CSS Modules 的最小替身：任意键都返回稳定类名。 */
@@ -127,6 +130,7 @@ const { DisclosureResetContext, useDisclosureResetVersion } = await import(
 const { GroupOpenContext } = await import('../src/client/group-open-context.ts')
 const { ToolRowContext } = await import('../src/client/tool/tool-row-context.ts')
 const { useAutoToolDisclosure } = await import('../src/client/tool/use-tool-disclosure.ts')
+const { AutoNodeSeat } = await import('../src/client/flow/AutoNodeSeat.tsx')
 
 /** 最近一次渲染得到的工具行 disclosure。 */
 let tool
@@ -415,4 +419,88 @@ test('静态契约：两条生产消费链路都订阅版本并传给生产 hook
     'use-tool-disclosure 必须订阅外层 Turn 的 reset 版本')
   assert.match(toolSource, /useAutoDisclosure\(toolRowAutoOpen\(\{[\s\S]*?\}\), resetVersion\)/,
     'use-tool-disclosure 必须把 resetVersion 作为第二个参数传给生产 hook')
+})
+
+// ── 生产供给点：AutoNodeSeat 必须把既有 store 包在 renderSlot 外 ─────
+// 上面的用例证明两条消费链路真的会响应版本变化，但它们各自搭了 Provider。
+// 若生产 `AutoNodeSeat` 删掉或错接 `DisclosureResetContext.Provider`，消费侧
+// 仍会拿到测试自建的 store，于是全部保持绿色，而真机上整轮折叠再展开时人工
+// 覆盖不再被清除。这里渲染**生产 AutoNodeSeat**，从 `renderSlot` 的调用点
+// 观察它实际供给的 store，并递增该 store 证明订阅真的接上。
+
+/** 最近一次 `renderSlot` 调用观察到的供给事实。 */
+let seatSupply
+
+/**
+ * 渲染在 `renderSlot` 返回值里的探针：读取 Provider 提供的 store 与版本。
+ * @param {object} props - `renderSlot` 的 options（含 `hookContext`）。
+ * @returns {null} 不渲染任何内容。
+ */
+function SeatSupplyProbe({ options }) {
+  const store = React.useContext(DisclosureResetContext)
+  const version = useDisclosureResetVersion()
+  seatSupply = { store, version, hookContext: options.hookContext }
+  return null
+}
+
+/**
+ * 生产 `AutoNodeSeat` 的完整 props。
+ *
+ * 只保留本用例需要的分支：`processSpec` 为 `undefined`（无过程窗口），
+ * `alwaysOpen` 为真（Turn 处于 open），因此座位一定会走到渲染分支。
+ * @returns {object} 组件 props。
+ */
+function seatProps() {
+  return {
+    nodeKey: 'assistant-step:1:1',
+    groupPart: 'reasoning',
+    useChatNode: () => ({
+      key: 'assistant-step:1:1',
+      kind: 'assistant-step',
+      anchorSeq: 1,
+      groupTree: 'process',
+      location: {
+        kind: 'step',
+        step: { step: 1 },
+        turn: { turn: 1, status: 'open' },
+      },
+      data: { step: 1, status: 'settled', blocks: [] },
+    }),
+    useChatNodeProcess: () => undefined,
+    usePresentation: selector => selector({ foldCompletedTurns: true, foldedReplies: 'none' }),
+    cwd: '/tmp',
+    openFile: () => {},
+    inspectCall: () => {},
+    forkAt: () => {},
+    loadImage: () => {},
+    useStore: selector => selector({ turnProcesses: [] }),
+    actions: { setTurnProcessOpen: () => {} },
+    renderSlot: (slot, _owner, options) => {
+      assert.equal(slot, 'conversation.chat.node', '必须在 chat.node 槽位供给')
+      return React.createElement(SeatSupplyProbe, { options })
+    },
+    t: key => key,
+    useChatNodeBottom: () => true,
+    deferCollapse: false,
+    useGroupAction: () => ({ current: null }),
+  }
+}
+
+test('生产供给点：AutoNodeSeat 把既有 disclosureReset 供给 renderSlot 子树', () => {
+  seatSupply = undefined
+  let renderer
+  TestRenderer.act(() => {
+    renderer = TestRenderer.create(React.createElement(AutoNodeSeat, seatProps()))
+  })
+  assert.ok(seatSupply, 'renderSlot 必须被调用（否则本用例没有观察面）')
+  assert.equal(seatSupply.store, seatSupply.hookContext.disclosureReset,
+    'Provider 必须直接供给 AutoNodeSeat 已有的 store，而不是新建或丢弃')
+  assert.equal(seatSupply.version, 0)
+  TestRenderer.act(() => {
+    const store = seatSupply.hookContext.disclosureReset
+    store.set(store.getSnapshot() + 1)
+  })
+  assert.equal(seatSupply.version, 1,
+    '递增既有 store 必须通知 renderSlot 子树（删除或错接 Provider 会退回默认 0）')
+  renderer.unmount()
 })

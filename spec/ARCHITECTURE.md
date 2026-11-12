@@ -533,13 +533,31 @@ function wrapEntry(
 
 ### 6.2 包裹顺序
 
+`src/client/index.ts` 只调用一次 `installWrappers(client, WRAPPER_COMPONENTS)`；后者在
+一次 `sync()` 里按 flow → assistant-step → tool-call 三个目标分别调用 `wrapEntry`：
+
 ```
-apply(ctx)
-  ├─ ctx.effect(() => wrapComponent(ctx, 'conversation.chat.flow', undefined, makeAutoFlow))
-  └─ ctx.effect(() => wrapComponent(ctx, 'conversation.chat.node', 'assistant-step', makeAutoAssistant))
+installWrappers(ctx, { flow, assistant, tool })
+  ├─ wrapEntry(entries, { slot: 'conversation.chat.flow' }, () => flow, tag)
+  ├─ wrapEntry(entries, { slot: 'conversation.chat.node', key: 'assistant-step' }, () => assistant, tag)
+  └─ wrapEntry(entries, { slot: 'conversation.chat.node', key: 'tool-call' }, tool, tag)
 ```
 
-两者独立，顺序无关。但**必须在官方 entry 已注册后执行**——通过 `slots/changed` 重试覆盖。
+- 三个目标独立，顺序无关。每次 `sync()` 都重新读取 `ctx.slots.entries(...)`——entry
+  数组会在注册变化时被替换，不能缓存。
+- 必须在官方 entry 已注册后执行：`installWrappers` 立即尝试一次，并订阅
+  `ctx.on('slots/changed')` 重试。条目被重建（新对象、组件回到官方实现）时，
+  `installed` 记录先释放旧闭包再重新包裹；`tool-call` 每次 `sync` 都会重试，日志
+  标志只控制「生效报告打印一次」，不得反过来压掉重试。
+- 每次 `wrapEntry` 写入 `entry.component` 的是
+  `withInnerFallback(inner, outer)`——官方 Inner 的**一次性回退边界**，不是裸
+  `outer`。`make` 与边界构造都在 `try/catch` 内，任一抛错都降级为 `NOOP`（只让该
+  点位不生效，绝不打穿插件激活）。所有权记录（`OwnerRecord.wrapper`）看到的是
+  这个边界，接管与还原语义因此保持一致。
+- 所有权按 **entry 对象身份** 维护 `ownerStacks`（entry → owner 栈，末尾为当前
+  owner）：新实例接管既有包裹时不二次包裹，只登记新的 owner 记录；旧实例的异步
+  销毁晚到时只移除自己的记录，不会撤掉仍活跃的包裹。只有最后一个 owner 离开才
+  恢复官方 Inner；`entry.component` 已被第三方改写时保留第三方写入。
 
 ### 6.3 未公开 API 的防御
 
@@ -752,13 +770,23 @@ useEffect(() => {
 }, [open, grouped, initialize])
 ```
 
-### 11.4 包裹幂等
+### 11.4 包裹幂等与所有权
 
 ```ts
-const wrapped = new WeakSet<object>()
-if (wrapped.has(entry.component)) return NOOP
-wrapped.add(outer)
-entry.component = outer
+// 已经是本插件的包裹：接管所有权，不二次包裹。
+if (wrappedComponents.has(entry.component)) {
+  const record = { wrapper: entry.component, original: wrappedComponents.get(entry.component) }
+  pushOwner(entry, record)
+  return () => releaseOwner(entry, record, target, tag)
+}
+
+// 首次安装：写入回退边界（不是裸 outer），读回确认后才登记所有权。
+const boundary = withInnerFallback(inner, outer)
+if (!assignComponent(entry, boundary, target, tag, '包裹')) return NOOP
+wrappedComponents.set(boundary, inner)
+const record = { wrapper: boundary, original: inner }
+pushOwner(entry, record)
+return () => releaseOwner(entry, record, target, tag)
 ```
 
 ---
@@ -770,7 +798,7 @@ entry.component = outer
 | 步骤 | 内容 | 验证 |
 |---|---|---|
 | 1 | `useAutoDisclosure` + 单元测试 | U-1~U-6、R-1~R-7 |
-| 2 | `wrapComponent` 工具 | 包裹后渲染不变 |
+| 2 | `wrapEntry` / `installWrappers` 工具 | 包裹后渲染不变 |
 | 3 | `AutoFlow`（pass-through） | 页面正常 |
 | 4 | `AutoNodeSeat`（pass-through） | 页面正常 |
 | 5 | `AutoGroupSeat`（pass-through） | 页面正常 |

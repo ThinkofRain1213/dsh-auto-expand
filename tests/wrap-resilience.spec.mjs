@@ -108,7 +108,9 @@ test('新实例接管既有包裹：旧实例的还原不得撤掉它', () => {
   assert.equal(target.component, official, 'B 销毁后应恢复官方组件')
 })
 
-test('条目被重建后，slots/changed 能重新包裹', () => {
+test('条目被重建后，slots/changed 能重新包裹', (t) => {
+  // 包裹成功会打印一次预期诊断；按用例静默，避免污染测试输出。
+  t.mock.method(console, 'info', () => {})
   const records = officialRecords()
   const ctx = createContext(records)
 
@@ -128,7 +130,9 @@ test('条目被重建后，slots/changed 能重新包裹', () => {
   assert.equal(rebuilt.component, OFFICIAL.flow, '销毁后应恢复官方组件')
 })
 
-test('仅 tool 条目重建后，也要重新包裹（日志标志不得压掉重试）', () => {
+test('仅 tool 条目重建后，也要重新包裹（日志标志不得压掉重试）', (t) => {
+  // 包裹成功会打印一次预期诊断；按用例静默，避免污染测试输出。
+  t.mock.method(console, 'info', () => {})
   const records = officialRecords()
   const ctx = createContext(records)
 
@@ -149,7 +153,9 @@ test('仅 tool 条目重建后，也要重新包裹（日志标志不得压掉�
   assert.equal(assistantEntry.component, OFFICIAL.assistant, '其余目标也应恢复')
 })
 
-test('包裹后 entry 被冻结：dispose 不抛错且其余目标仍恢复', () => {
+test('包裹后 entry 被冻结：dispose 不抛错且其余目标仍恢复', (t) => {
+  // 包裹成功会打印一次预期诊断；按用例静默，避免污染测试输出。
+  t.mock.method(console, 'info', () => {})
   const records = officialRecords()
   const ctx = createContext(records)
 

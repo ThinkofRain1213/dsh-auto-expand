@@ -111,7 +111,7 @@
 - configForms.get 使用真实设置泛型，去掉 `Record<string,boolean>` 与双重断言。
 - 非法草稿失焦后保留草稿与错误；修正后合法提交。下拉 accessible name 包含行标题与当前值。
 - 集中 `applySetting` await 结果，失败以卡片内可访问 status/alert 提示，不静默。
-- 高度解析/schema/纯函数共享“非负、有限、派生乘法有限”判据；NaN、Infinity、1e308 等不产生非法 CSS，也不引入任意 1000/10000 产品上界。
+- 高度解析/schema/纯函数共享“非负、有限、派生乘法有限”判据；NaN、Infinity、1e308 等不产生非法 CSS，也不引入任意 1000/10000 产品上界。**兼容性裁决（取代早先的严格 Host schema 决定）**：Host schema 在激活期宽容解析存量值，不得用 `z.transform` / `z.ValidationError` / `z.number().min(0)` 拒绝 `NaN`、`±Infinity`、`1e308`——Loader 会在 `apply` 之前抛错，把用户锁在设置页外，连改成 100 的修复入口都没有；新的非法高度写入由 `setAutoExpandSetting` 在乐观投影之前拒绝；共享 UI 草稿判定与 `groupHeight()` 渲染兜底保证存量值不生成非法 CSS。已知代价：绕过客户端直接写 Host 文档仍可存入非法值，但该字段不生效，插件照常激活且可编辑。
 - 锁定数字行的 hint 使用 dimmed 色，同时保持 invalid 红字语义。未来空 Section 等纯维护假设和嵌套三元风格不单独改造。
 - X-02 重置/blur 与 X-03 锁定菜单先写事件顺序测试，复现才修；未复现不扩大范围。
 

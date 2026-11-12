@@ -27,31 +27,227 @@
  * CI 侧不生效（目录名仍是完整形式）。而这个脚本作用于**构建产物本身**，与 pnpm
  * 版本、平台、安装方式全都无关，是确定性的。
  *
- * ## 安全性
+ * ## 两条边界（旧实现的缺陷）
  *
- * 被替换的只是**注释里的来源路径**和 sourcemap 的 `sources` 字符串，不涉及任何
- * 可执行代码。替换后的形式 `node_modules/@deepseek-ai/...` 仍然是可读的来源说明。
+ * 1. **map 必须解析 JSON 后只改 `sources`**。旧实现把整个 `.map` 文件当字符串
+ *    做全局替换，`sourcesContent`（内联的源码原文）里同名的路径也会被改掉——
+ *    而它正是「committed bundle 与 src 一致」断言的输入，改它等于让断言永远
+ *    无法成立。`mappings` / `names` / `sourcesContent` 一律逐字保留。
+ * 2. **`lib/client.js` 只改注释**。路径出现在字符串字面量里时它已经属于可执行
+ *    代码，替换会改变运行时行为。
+ *
+ * 绝对路径 `sources` 直接失败：发布出去既泄漏构建机路径，又让产物不可复现。
+ * 被替换的只是注释里的来源路径和 map 的 `sources` 字符串，不涉及可执行代码；
+ * 替换后的形式 `node_modules/@deepseek-ai/...` 仍然是可读的来源说明。
  */
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** 项目根目录（本文件在 `scripts/` 下）。 */
+const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+/** 需要按 JSON 解析、只规范化 `sources` 的 sourcemap 产物。 */
+export const MAP_TARGET = 'lib/client.js.map'
+
+/** 需要按注释规范化路径的可执行产物。 */
+export const BUNDLE_TARGET = 'lib/client.js'
 
 /** 匹配 `node_modules/.pnpm/<任意虚拟目录>/node_modules/`，只保留后半段。 */
-const PNPM_STORE = /node_modules\/\.pnpm\/[^/]+\/node_modules\//g
+export const PNPM_STORE = /node_modules\/\.pnpm\/[^/]+\/node_modules\//g
 
-/** 需要规范化的产物；不存在的直接跳过（Host 半边不含这类路径）。 */
-const TARGETS = ['lib/client.js', 'lib/client.js.map']
+/** POSIX 绝对路径。 */
+const POSIX_ABSOLUTE = /^\//
+/** Windows 盘符绝对路径（正反斜杠都算）。 */
+const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]/
+/** UNC 绝对路径。 */
+const UNC_ABSOLUTE = /^[\\/]{2}/
+/** `file:` URL。 */
+const FILE_URL = /^file:/i
 
-let changed = 0
-for (const file of TARGETS) {
-  if (!existsSync(file)) continue
-  const before = readFileSync(file, 'utf8')
-  const after = before.replace(PNPM_STORE, 'node_modules/')
-  if (after === before) continue
-  writeFileSync(file, after)
-  changed += 1
-  console.log(`✔ 规范化 pnpm 虚拟 store 路径：${file}`)
+/**
+ * 判断本文件是否作为入口被执行（`pnpm build` / `node scripts/normalize-bundle.mjs`）。
+ *
+ * `import.meta.main` 只在较新的 Node 上存在，而 `engines.node` 允许
+ * `^22.19.0 || >=24.0.0`：在 22.19 与 24.0 上它恒为 `undefined`，脚本会
+ * 「什么都不做然后 exit 0」——构建产物于是**未被规范化**，跨平台断言仍然
+ * 失败在别处。因此必须有 `process.argv[1]` 回退。
+ * @param {object} [meta] - 形如 `import.meta` 的对象（测试可注入）。
+ * @param {string[]} [argv] - 形如 `process.argv` 的数组（测试可注入）。
+ * @returns {boolean} 是否直接运行。
+ */
+export function isMain(meta = import.meta, argv = process.argv) {
+  if (typeof meta.main === 'boolean') return meta.main
+  const entry = argv[1]
+  if (entry === undefined) return false
+  return resolve(entry) === resolve(fileURLToPath(import.meta.url))
 }
 
-if (changed === 0) {
-  console.log('✔ 产物里没有 pnpm 虚拟 store 路径，无需规范化')
+/**
+ * 一个 sourcemap 来源是否是绝对路径。
+ * @param {string} source - `sources` 里的一项。
+ * @returns {boolean} 绝对（含 `file:` URL）时为真。
+ */
+export function isAbsoluteSource(source) {
+  return POSIX_ABSOLUTE.test(source)
+    || WINDOWS_ABSOLUTE.test(source)
+    || UNC_ABSOLUTE.test(source)
+    || FILE_URL.test(source)
+}
+
+/**
+ * 规范化 map 的 `sources` 数组。
+ *
+ * 只处理这一份数组：`sourcesContent` / `mappings` / `names` 由调用方原样保留。
+ * @param {unknown[]} sources - map 的 `sources`。
+ * @param {{ file?: string }} [options] - `file` 仅用于错误信息。
+ * @returns {string[]} 规范化后的来源。
+ */
+export function normalizeSources(sources, options = {}) {
+  const label = options.file ?? 'sourcemap'
+  return sources.map((source, index) => {
+    if (typeof source !== 'string') {
+      throw new Error(`${label} 的 sources[${index}] 不是字符串：${typeof source}`)
+    }
+    if (isAbsoluteSource(source)) {
+      throw new Error(`${label} 的 sources[${index}] 是绝对路径（破坏可复现构建且泄漏构建机路径）：${source}`)
+    }
+    return source.replace(PNPM_STORE, 'node_modules/')
+  })
+}
+
+/**
+ * 解析 sourcemap 并只规范化 `sources`。
+ *
+ * 没有任何 pnpm 路径时返回**原始文本**，避免无意义的重排（map 是单行 JSON，
+ * 重排虽等价但会让「无需规范化」的构建产生 diff）。
+ * @param {string} text - map 文件原文。
+ * @param {{ file?: string }} [options] - `file` 仅用于错误信息。
+ * @returns {string} 规范化后的 map 文本。
+ */
+export function normalizeSourceMap(text, options = {}) {
+  const label = options.file ?? 'sourcemap'
+  let map
+  try {
+    map = JSON.parse(text)
+  } catch (error) {
+    throw new Error(`${label} 解析失败：${error.message}`)
+  }
+  if (map === null || typeof map !== 'object' || Array.isArray(map)) {
+    throw new Error(`${label} 不是 JSON 对象`)
+  }
+  if (!Array.isArray(map.sources)) {
+    throw new Error(`${label} 的 sources 不是数组：${typeof map.sources}`)
+  }
+
+  const next = normalizeSources(map.sources, options)
+  if (next.every((source, index) => source === map.sources[index])) return text
+  map.sources = next
+  // 只重写 `sources`：其余字段由 JSON.parse/stringify 逐值保留。
+  return JSON.stringify(map)
+}
+
+/**
+ * 只规范化 JS 文本**注释**里的 pnpm 虚拟 store 路径。
+ *
+ * 必须做词法级扫描而不是全局 replace：字符串字面量（尤其是模板字符串）里的
+ * 同名路径属于可执行代码，替换会改变运行时行为。正则字面量与除号的区分
+ * 故意不做——本仓库的客户端产物是 rolldown 生成的 CJS，不含需要区分的
+ * 正则/除号歧义；一旦出现，最坏结果是少规范化一条注释，构建仍然确定。
+ * @param {string} source - `lib/client.js` 原文。
+ * @returns {string} 只改动注释后的文本。
+ */
+export function normalizeComments(source) {
+  let result = ''
+  let index = 0
+  while (index < source.length) {
+    const char = source[index]
+    const next = source[index + 1]
+    // 行注释：一直吃到换行（不含换行）。
+    if (char === '/' && next === '/') {
+      const end = source.indexOf('\n', index)
+      const stop = end === -1 ? source.length : end
+      result += source.slice(index, stop).replace(PNPM_STORE, 'node_modules/')
+      index = stop
+      continue
+    }
+    // 块注释：一直吃到闭合的 `*/`。
+    if (char === '/' && next === '*') {
+      const end = source.indexOf('*/', index + 2)
+      const stop = end === -1 ? source.length : end + 2
+      result += source.slice(index, stop).replace(PNPM_STORE, 'node_modules/')
+      index = stop
+      continue
+    }
+    // 字符串字面量：原样复制（含转义），不碰其中的路径。
+    if (char === '"' || char === "'" || char === '`') {
+      let cursor = index + 1
+      while (cursor < source.length) {
+        if (source[cursor] === '\\') {
+          cursor += 2
+          continue
+        }
+        if (source[cursor] === char) {
+          cursor += 1
+          break
+        }
+        cursor += 1
+      }
+      result += source.slice(index, cursor)
+      index = cursor
+      continue
+    }
+    result += char
+    index += 1
+  }
+  return result
+}
+
+/**
+ * 规范化构建产物。
+ * @param {{ root?: string }} [options] - `root` 允许测试指向受控夹具。
+ * @returns {{ changed: string[], notes: string[] }} 改动过的文件与诊断。
+ */
+export function normalizeBundle(options = {}) {
+  const root = options.root ?? PROJECT_ROOT
+  const changed = []
+  const notes = []
+
+  /** 逐文件处理；不存在时静默跳过（Host 半边不含这类路径）。 */
+  const normalize = (relative, normalizeText, { json }) => {
+    const file = resolve(root, relative)
+    if (!existsSync(file)) {
+      notes.push(`${relative} 不存在，跳过`)
+      return
+    }
+    let before
+    try {
+      before = readFileSync(file, 'utf8')
+    } catch (error) {
+      throw new Error(`${relative} 读取失败：${error.message}`)
+    }
+    const after = normalizeText(before)
+    if (after === before) return
+    try {
+      // JSON 产物写回前再确认一次：无法解析的文本绝不能落盘。
+      if (json) JSON.parse(after)
+      writeFileSync(file, after)
+    } catch (error) {
+      throw new Error(`${relative} 写回失败：${error.message}`)
+    }
+    changed.push(relative)
+  }
+
+  normalize(MAP_TARGET, text => normalizeSourceMap(text, { file: MAP_TARGET }), { json: true })
+  normalize(BUNDLE_TARGET, normalizeComments, { json: false })
+
+  return { changed, notes }
+}
+
+if (isMain()) {
+  const { changed, notes } = normalizeBundle()
+  for (const note of notes) console.log(`  跳过：${note}`)
+  for (const file of changed) console.log(`✔ 规范化 pnpm 虚拟 store 路径：${file}`)
+  if (changed.length === 0) console.log('✔ 产物里没有 pnpm 虚拟 store 路径，无需规范化')
 }

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { satisfiesSimple } from '../scripts/semver.mjs'
 import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
 
 /**
@@ -423,9 +424,27 @@ test('engines 与克隆记录的上游版本一致', () => {
     .map(info => info.version)
     .find(version => typeof version === 'string')
   assert.ok(chatVersion !== undefined, '上游记录里没有包版本')
-  const minor = chatVersion.split('.').slice(0, 2).join('.')
-  assert.ok(engines.includes(minor),
+  // 用 semver 判据而不是「字符串里包含 minor」：后者对 `>=0.2.2-rc.1 <0.2.3`
+  // 之外的写法（例如 `<0.2.3` 被写成 `<0.2.3-rc.1`）会静默放行。
+  assert.ok(satisfiesSimple(chatVersion, engines),
     `engines.dsh = "${engines}" 没有覆盖克隆时的上游版本 ${chatVersion}`)
+})
+
+test('peerDependencies 范围覆盖记录的上游版本（semver 门禁）', () => {
+  // 克隆已对齐、但 peer 范围还卡在旧 minor 上时，装到新 DSH 会报 peer 冲突
+  // 或静默装错版本。这里用与 `pnpm drift` 相同的判据把两者绑在一起。
+  const record = JSON.parse(read('spec/upstream.json'))
+  const peers = manifest.peerDependencies ?? {}
+  const checked = []
+  for (const [name, info] of Object.entries(record.packages ?? {})) {
+    const range = peers[name]
+    if (range === undefined) continue
+    assert.equal(typeof info.version, 'string', `${name} 的记录版本必须是字符串`)
+    assert.ok(satisfiesSimple(info.version, range),
+      `${name} 的 peer 范围 ${range} 不覆盖记录版本 ${info.version}`)
+    checked.push(name)
+  }
+  assert.ok(checked.length > 0, '至少应检查到一个声明了 peer 范围的包')
 })
 
 // ── 滚动跟随：CSS 契约 ──────────────────────────────────────────────────

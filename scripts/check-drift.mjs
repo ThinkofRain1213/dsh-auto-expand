@@ -30,19 +30,34 @@ import {
   PACKAGES, ENTRIES, compareIdentities, compareRecordPackages, countIdentityIssues,
   resolveSource, validateManifestEntries,
 } from './upstream-manifest.mjs'
+import { satisfiesSimple } from './semver.mjs'
 import {
-  hashFile, readHeadCommit, readPackageVersion, readRecord, resolveCheckout,
+  PROJECT_ROOT, hashFile, readHeadCommit, readPackageVersion, readRecord, resolveCheckout,
 } from './upstream-io.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const record = readRecord()
+// 损坏记录是 exit 1（受控报告），缺失记录保持 exit 2（「先运行 record」）。
+let record
+try {
+  record = readRecord()
+} catch (error) {
+  console.error(`❌ ${error.message}`)
+  console.error('记录已损坏。修复或删除它后重新运行 `pnpm drift:record`。')
+  process.exit(1)
+}
 if (record === null) {
   console.error('还没有 spec/upstream.json。先运行 `pnpm drift:record`。')
   process.exit(2)
 }
 
-const checkout = resolveCheckout(process.argv.slice(2))
+let checkout
+try {
+  checkout = resolveCheckout(process.argv.slice(2))
+} catch (error) {
+  console.error(`❌ ${error.message}`)
+  process.exit(2)
+}
 if (checkout === null) {
   console.log('跳过漂移检测：找不到上游 deepseek-harness checkout。')
   console.log('用 `--upstream <path>` 或环境变量 `DSH_SOURCE_CHECKOUT` 指定，')
@@ -143,8 +158,14 @@ const staleRecord = identity.notRecorded.length > 0
   || packages.orphaned.length > 0
   || packages.stale.length > 0
 
+// ── peer 门禁：clean 与 dirty 两条路径都必须检查 live 版本 ──────────────
+// 内容无漂移但 peer 范围卡在旧 minor 上时，装到新 DSH 会 peer 冲突或静默
+// 装错版本；因此 peer 问题必须独立地让退出码变成 1。
+const peerIssues = checkPeerRanges()
+const peerFailed = peerIssues.length > 0
+
 if (!staleRecord && packages.unreadable.length === 0 && packages.mismatched.length === 0
-  && drifted.length === 0 && deleted.length === 0 && unreadable.length === 0) {
+  && drifted.length === 0 && deleted.length === 0 && unreadable.length === 0 && !peerFailed) {
   console.log(`\n✅ 无漂移：${total} 个上游来源全部与记录一致。`)
   process.exit(0)
 }
@@ -218,6 +239,11 @@ if (drifted.length > 0) {
   }
 }
 
+if (peerIssues.length > 0) {
+  console.log('❌ peerDependencies 未覆盖上游 live 版本：')
+  for (const issue of peerIssues) console.log(`   ${issue.name}（${issue.reason}）`)
+}
+
 console.log('')
 console.log(`共 ${drifted.length + deleted.length + unreadable.length} 处内容漂移 / ${total} 个来源。`)
 if (staleRecord) {
@@ -227,76 +253,51 @@ if (staleRecord) {
 }
 console.log('处理完并确认克隆已对齐后，运行 `pnpm drift:record` 刷新记录。')
 
-// ── 顺带检查 package.json 的 peer 范围是否仍覆盖记录版本 ────────────────
-checkPeerRanges()
-
 // 退出码与"有漂移"对齐，这样 `pnpm drift && ...` 能在 CI 里起到门禁作用。
 process.exit(1)
 
 /**
- * 检查 `package.json` 的 peerDependencies 是否仍覆盖记录的上游版本。
+ * 检查 `package.json` 的 peerDependencies 是否仍覆盖**上游 live 版本**。
  *
- * 这条容易漏：克隆已对齐、但 peer 范围还卡在旧 minor 上时，装到新 DSH 会
- * 报 peer 冲突或静默装错版本。
+ * 用 live 版本而不是记录版本：上游升级后记录尚未刷新时，peer 范围同样需要
+ * 重新对照；拿记录版本比较会让这次升级静默通过。clean 与 dirty 两条路径都会
+ * 调用本函数，结果并入退出码。
+ * @returns 问题列表；空数组表示全部覆盖。
  */
 function checkPeerRanges() {
-  const packageJsonPath = join(process.cwd(), 'package.json')
-  if (!existsSync(packageJsonPath)) return
+  const issues = []
+  const packageJsonPath = join(PROJECT_ROOT, 'package.json')
+  if (!existsSync(packageJsonPath)) {
+    issues.push({ name: 'package.json', reason: '文件不存在，无法检查 peer 范围' })
+    return issues
+  }
   let manifest
   try {
     manifest = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
-  } catch {
-    return
+  } catch (error) {
+    issues.push({ name: 'package.json', reason: `无法解析：${error.message}` })
+    return issues
   }
   const peers = manifest.peerDependencies ?? {}
-  for (const [name, info] of Object.entries(record.packages ?? {})) {
+  for (const name of Object.keys(PACKAGES)) {
     const range = peers[name]
-    if (range === undefined || typeof info.version !== 'string') continue
-    if (!satisfiesSimple(range, info.version)) {
-      console.log(`⚠️  ${name} 的 peer 范围 ${range} 可能不覆盖记录版本 ${info.version}。`)
+    if (range === undefined) continue
+    if (typeof range !== 'string') {
+      issues.push({ name, reason: `peer 范围必须是字符串：${JSON.stringify(range)}` })
+      continue
+    }
+    const live = readPackageVersion(checkout, name)
+    if (typeof live !== 'string' || live === '') {
+      // 上游版本不可读已由 `packages.unreadable` 报告，这里不重复噪声。
+      continue
+    }
+    try {
+      if (!satisfiesSimple(live, range)) {
+        issues.push({ name, reason: `peer 范围 ${range} 不覆盖 live 版本 ${live}` })
+      }
+    } catch (error) {
+      issues.push({ name, reason: `peer 范围 ${JSON.stringify(range)} 无效：${error.message}` })
     }
   }
-}
-
-/**
- * 极简 semver 范围判断，只支持本仓库实际用到的三种写法：
- * `>=x.y.z-rc.n <x.y+1.0`、`~x.y.z`、精确版本。
- * @param range - 范围字符串。
- * @param version - 待判断版本。
- * @returns 是否可能覆盖（判断不了时返回 true，避免误报）。
- */
-function satisfiesSimple(range, version) {
-  const [base] = version.split('-')
-  const baseParts = base.split('.').map(Number)
-  const comparators = range.trim().split(/\s+/)
-  for (const comparator of comparators) {
-    if (comparator.startsWith('>=')) {
-      const bound = comparator.slice(2).split('-')[0].split('.').map(Number)
-      if (compare(baseParts, bound) < 0) return false
-    } else if (comparator.startsWith('<')) {
-      const bound = comparator.slice(1).split('-')[0].split('.').map(Number)
-      if (compare(baseParts, bound) >= 0) return false
-    } else if (comparator.startsWith('~')) {
-      const bound = comparator.slice(1).split('-')[0].split('.').map(Number)
-      if (baseParts[0] !== bound[0] || baseParts[1] !== bound[1]) return false
-    } else if (/^\d/.test(comparator)) {
-      if (comparator !== base) return false
-    }
-  }
-  return true
-}
-
-/**
- * 按段比较两个版本号。
- * @param left - 版本段。
- * @param right - 版本段。
- * @returns 负数 / 0 / 正数。
- */
-function compare(left, right) {
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    const a = left[index] ?? 0
-    const b = right[index] ?? 0
-    if (a !== b) return a - b
-  }
-  return 0
+  return issues
 }

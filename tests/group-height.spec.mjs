@@ -16,7 +16,6 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import z from '@deepseek-ai/schemastery'
 
 import {
   DEFAULT_GROUP_HEIGHT_PERCENT,
@@ -198,7 +197,18 @@ test('groupHeight 在合法上界生成的 CSS 数值仍有限', () => {
   }
 })
 
-// ── Host schema：非有限值必须在写入边界被拒绝 ─────────────────────────
+// ── Host schema：存量值必须能解析（激活可用性优先）──────────────────────
+//
+// Task 10 一度让这个字段用 `z.transform` + `z.ValidationError` 拒绝
+// NaN / ±Infinity / 1e308 / 负数。**那是一次回归**：schema 在激活期解析用户
+// **已经存着**的设置文档，旧版本本来就把 NaN / +Infinity / 1e308 写了进去。
+// 解析抛错 → Host 半边激活失败 → `apply` 不运行 → `configForms` 接管不上 →
+// 设置页空着，用户连改成 100 的入口都没有。
+//
+// 现在的分工（见 `tests/host-lifecycle.spec.mjs` 的运行时证明）：
+//  1. Host schema 宽容解析，只做类型与默认值；
+//  2. `setAutoExpandSetting` 在**乐观投影之前**拒绝新的非法高度值；
+//  3. `groupHeight()` 用同一份判据兜底，存量非法值不生成任何内联样式。
 
 /**
  * 剥掉注释，只留可执行代码。
@@ -225,17 +235,34 @@ function hostValue(input, field) {
   return HostConfig(input)[field].get()
 }
 
-test('Host schema 拒绝 NaN / ±Infinity / 溢出 / 负数的百分比', () => {
+test('Host schema 宽容解析存量非有限值：不抛错且原样保留', () => {
+  // 这些值是**已经存在**于用户设置文档里的：拒绝它们等于拒绝用户升级。
   for (const value of [
     Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY,
-    1e308, Number.MAX_VALUE, Number.MAX_VALUE / 2, -1,
+    1e308, Number.MAX_VALUE, Number.MAX_VALUE / 2, -1, -Number.MIN_VALUE,
   ]) {
-    assert.throws(
-      () => HostConfig({ [GROUP_HEIGHT_PERCENT_FIELD]: value }),
-      z.ValidationError,
-      `${String(value)} 必须被 Host schema 拒绝（否则会写进设置文档，派生时溢出）`,
+    let parsed
+    assert.doesNotThrow(
+      () => { parsed = HostConfig({ [GROUP_HEIGHT_PERCENT_FIELD]: value }) },
+      `${String(value)} 必须能解析：schema 抛错会让 Loader 在 apply 之前失败`,
     )
+    const roundTripped = parsed[GROUP_HEIGHT_PERCENT_FIELD].get()
+    assert.ok(Object.is(roundTripped, value),
+      `存量值必须原样保留（实际 ${String(roundTripped)}），否则用户失去对账依据`)
   }
+})
+
+test('Host schema 的默认值不含 `.min(0)`：负值同样不得阻断激活', () => {
+  // 旧 schema 的 `.min(0)` 会拒绝 -1 / -Infinity —— 那同样是一次激活期抛错。
+  // 拒绝新非法写入的责任在 `setAutoExpandSetting`，不在激活期 schema。
+  const host = withoutComments(read('src/index.ts'))
+  assert.match(host,
+    /\[GROUP_HEIGHT_PERCENT_FIELD\]:\s*z\.number\(\)\s*\.default\(DEFAULT_GROUP_HEIGHT_PERCENT\)\s*\.volatile\(\)/,
+    'Host 高度字段必须是宽容的 z.number().default(100).volatile()')
+  assert.doesNotMatch(host, /z\.transform\(/,
+    'Host schema 不得在激活期校验：存量值会让 Loader 在 apply 之前失败')
+  assert.doesNotMatch(host, /\.min\(\s*0\s*\)/,
+    '不得恢复 .min(0)：-1 / -Infinity 同样是存量文档可能留下的值，会阻断激活')
 })
 
 test('Host schema 接受 0 / 小数 / 上界，null 与缺省回落到 100', () => {
@@ -389,20 +416,31 @@ test('负数比"不是数字"优先报错（文案要分开）', () => {
 //
 // 判据本身是纯函数，但「三处是否真的消费它」只能靠源码断言守住：
 // 任何一处退回自己那份 `Number.isFinite` 副本，上界修复就会被静默绕过。
+//
+// 注意 Host schema **故意不消费**它：激活期校验会让存量非法值阻断
+// `apply`（见上面的 Host schema 小节）。写入边界由 `setAutoExpandSetting`
+// 守住，运行时证明在 `tests/host-lifecycle.spec.mjs`。
 
-test('Host schema / groupHeight / 设置卡草稿都消费共享判据', () => {
+test('Host schema 宽容、写入边界与渲染层消费共享判据', () => {
   const shared = read('src/shared/group-height-validation.ts')
   assert.match(shared, /export const MAX_GROUP_HEIGHT_PERCENT = Number\.MAX_VALUE \/ 4/)
   assert.match(shared, /export function isValidGroupHeightPercent\(value: number\): boolean/)
 
-  // Host schema 用 transform + ValidationError（schemastery 没有 refine）。
-  // 注释里会解释「为什么不用 refine」，断言前先剥掉注释。
+  // Host schema：只做类型与默认值，绝不在激活期抛错。
   const host = withoutComments(read('src/index.ts'))
-  assert.match(host,
-    /import \{ isValidGroupHeightPercent \} from '\.\/shared\/group-height-validation\.ts'/)
-  assert.match(host, /z\.transform\(/)
-  assert.match(host, /new z\.ValidationError\(/)
+  assert.doesNotMatch(host, /z\.transform\(/,
+    'Host schema 不得在激活期校验（存量值会让 apply 根本不运行）')
   assert.doesNotMatch(host, /\.refine\(/, 'schemastery 没有 refine，用了会直接 TypeError')
+
+  // 写入边界：新非法高度值必须在乐观投影之前被拒。
+  const settings = withoutComments(read('src/client/settings.ts'))
+  assert.match(settings,
+    /import \{ isValidGroupHeightPercent \} from '\.\.\/shared\/group-height-validation\.ts'/,
+    '写入边界必须消费共享判据，而不是再写一份有限值判断')
+  assert.match(settings, /return isValidGroupHeightPercent\(value as number\)/,
+    '写入边界必须用共享判据判定高度值')
+  assert.match(settings, /if \(!isWritableSettingValue\(field, value\)\) return false/,
+    '拒绝必须直接 return false（早于 writeOptimistic 的乐观投影）')
 
   // 纯函数：非法百分比返回 null，不生成内联样式。
   const pure = withoutComments(read('src/client/group-height.ts'))

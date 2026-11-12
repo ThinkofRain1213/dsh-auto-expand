@@ -449,20 +449,46 @@ test('group body 必须关闭浏览器滚动锚定（否则自动滚动会偶发
 
 // ── 高度数值与设置契约（Task 10）──────────────────────────────────────
 
-test('共享数值判据只有一份，Host schema 用 transform 而不是不存在的 refine', () => {
-  // schemastery 没有 `.refine()`：写了会直接 TypeError，整个 Host 半边加载失败。
-  // 非有限值只能靠 `z.transform(..., (value, options) => { throw new z.ValidationError(...) })`。
-  // 注释里会解释「为什么不用 refine」，断言前先剥掉注释。
+test('高度数值判据只有一份：Host 宽容解析，写入边界与渲染层消费共享判据', () => {
+  // ## 为什么 Host schema **不能**校验
+  //
+  // 曾经用 `z.transform` + `z.ValidationError` 拒绝 NaN / ±Infinity / 1e308 /
+  // 负数。那是一次回归：schema 由 Loader 在**激活期**解析用户已经存着的设置
+  // 文档，旧版本（`z.number().min(0)`）本来就把 NaN / +Infinity / 1e308 写了
+  // 进去。解析抛错 → Host 半边激活失败 → `apply` 不运行 → `configForms` 接管
+  // 不上 → 设置页空着，用户连改成 100 的入口都没有。
+  //
+  // 现在的分工：
+  //  1. Host schema 宽容解析（只做类型与默认值，绝不在激活期抛错）；
+  //  2. `setAutoExpandSetting` 在**乐观投影之前**拒绝新的非法高度值；
+  //  3. `groupHeight()` 用同一份判据兜底，存量非法值不生成无效 CSS。
+  //
+  // 运行时证明在 `tests/host-lifecycle.spec.mjs`；这里只守「谁消费共享判据」。
   const host = withoutComments(hostSource)
-  assert.match(host, /z\.transform\(/,
-    'Host 的高度百分比字段必须用 z.transform 校验')
-  assert.match(host, /new z\.ValidationError\(/,
-    'transform 回调必须抛 z.ValidationError（否则错误类型不受官方表单识别）')
+  assert.doesNotMatch(host, /z\.transform\(/,
+    'Host schema 不得在激活期校验：存量非法值会让 apply 根本不运行')
+  assert.doesNotMatch(host, /new z\.ValidationError\(/,
+    'Host schema 不得抛 ValidationError（激活期抛错 = 插件加载失败）')
   assert.doesNotMatch(host, /\.refine\(/,
     'schemastery 没有 refine；这里不是风格问题，是运行时会 TypeError')
   assert.match(host,
-    /import \{ isValidGroupHeightPercent \} from '\.\/shared\/group-height-validation\.ts'/,
-    'Host schema 必须消费共享判据，而不是再写一份有限值判断')
+    /\[GROUP_HEIGHT_PERCENT_FIELD\]:\s*z\.number\(\)\s*\.default\(DEFAULT_GROUP_HEIGHT_PERCENT\)\s*\.volatile\(\)/,
+    'Host 高度字段必须退回宽容的 z.number().default(100).volatile()')
+  assert.doesNotMatch(host, /\.min\(\s*0\s*\)/,
+    '不得恢复 .min(0)：-1 / -Infinity 同样是存量文档可能留下的值，会阻断激活')
+
+  // 判据只有一份：写入边界与渲染层都 import 共享模块。
+  assert.match(withoutComments(clientSettings),
+    /import \{ isValidGroupHeightPercent \} from '\.\.\/shared\/group-height-validation\.ts'/,
+    '写入边界必须消费共享判据，而不是再写一份有限值判断')
+  assert.match(withoutComments(clientSettings), /return isValidGroupHeightPercent\(value as number\)/,
+    '写入边界必须用共享判据判定新的高度值')
+  assert.match(withoutComments(clientSettings),
+    /if \(!isWritableSettingValue\(field, value\)\) return false/,
+    'setAutoExpandSetting 必须在乐观投影之前拒绝新的非法高度值')
+  assert.match(withoutComments(read('src/client/group-height.ts')),
+    /import \{ isValidGroupHeightPercent \} from '\.\.\/shared\/group-height-validation\.ts'/,
+    '渲染层必须消费共享判据')
 })
 
 test('三高度默认值 Host ↔ Client 一致', () => {

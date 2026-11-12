@@ -359,6 +359,77 @@ test('空草稿等价于恢复默认 100', (t) => {
   assert.equal(numberInput(renderer).props.value, '100')
 })
 
+// ── 1b. 存量 `1e308`：真实渲染必须报「过大」，且不写 Host ────────────────
+//
+// ## 为什么这条必须是**真实渲染**测试
+//
+// `1e308` 是**有限数**。若 `NumberRow` 只判 `Number.isFinite`，它会放行，
+// 然后生成 `min(Infinitypx, …)` —— 浏览器静默丢掉整条声明，用户看到
+// 「输入被接受、高度没变」。
+//
+// 只断言 `classify()`（`tests/group-height.spec.mjs`）不够：那只是复述判据，
+// 删掉 `NumberRow` 的「过大」分支、或把它错接成 `notNumberLabel`，复述测试
+// 依然全绿。这条测试锁住的是**三个可观察后果**：
+//
+//  1. 红字是 `heightPercentTooLarge`（不是 `heightPercentNotNumber`）；
+//  2. 失焦后草稿原样保留（用户看得见自己存下来的值，能改）；
+//  3. 一次 Host 写入都没有（非法值不得进入设置文档）。
+
+test('存量 1e308 渲染为「过大」：显示 heightPercentTooLarge、失焦保留草稿且不写入', (t) => {
+  const form = useFakeForm(t, { value: { groupHeightPercent: 1e308 } })
+  const renderer = mountCard(t)
+
+  assert.equal(numberInput(renderer).props.value, '1e+308',
+    '初始草稿必须来自快照里的存量值')
+  assert.equal(messageText(renderer), 'heightPercentTooLarge',
+    '1e308 是有限数：必须报「过大」，不能诬告成「请填数字」')
+
+  TestRenderer.act(() => { fieldSlot(renderer).props.onFocusCapture() })
+  TestRenderer.act(() => {
+    numberInput(renderer).props.onChange({ target: { value: '1e+308' } })
+  })
+  TestRenderer.act(() => { fieldSlot(renderer).props.onBlurCapture() })
+
+  assert.equal(numberInput(renderer).props.value, '1e+308',
+    '失焦后草稿必须原样保留：否则用户看不到自己存下来的值，也无从修正')
+  assert.equal(messageText(renderer), 'heightPercentTooLarge', '红字必须与草稿一起保留')
+  assert.deepEqual(form.writes, [], '非法草稿不得写入 Host')
+  assert.equal(alerts(renderer).length, 0, '未发起写入 ⇒ 不得出现「保存失败」提示')
+})
+
+test('草稿改成 1e+308 后失焦：不写入、保留草稿并报「过大」', (t) => {
+  // 上一条的草稿与快照同值，`next === value` 的相等短路会**掩盖**「非法就不
+  // 提交」这条闸门。这里从合法值 50 改成 1e+308：没有闸门就会真的写进 Host。
+  const form = useFakeForm(t, { value: { groupHeightPercent: 50 } })
+  const renderer = mountCard(t)
+
+  TestRenderer.act(() => { fieldSlot(renderer).props.onFocusCapture() })
+  TestRenderer.act(() => {
+    numberInput(renderer).props.onChange({ target: { value: '1e+308' } })
+  })
+  TestRenderer.act(() => { fieldSlot(renderer).props.onBlurCapture() })
+
+  assert.deepEqual(form.writes, [], '有限但派生乘法溢出的草稿不得写入 Host')
+  assert.equal(numberInput(renderer).props.value, '1e+308', '失焦后草稿必须保留')
+  assert.equal(messageText(renderer), 'heightPercentTooLarge', '必须报「过大」而不是「不是数字」')
+})
+
+test('存量 1e308 可被修成合法值并提交（修复路径畅通）', (t) => {
+  const form = useFakeForm(t, { value: { groupHeightPercent: 1e308 } })
+  const renderer = mountCard(t)
+
+  TestRenderer.act(() => { fieldSlot(renderer).props.onFocusCapture() })
+  TestRenderer.act(() => {
+    numberInput(renderer).props.onChange({ target: { value: '100' } })
+  })
+  TestRenderer.act(() => { fieldSlot(renderer).props.onBlurCapture() })
+
+  assert.deepEqual(form.writes, [{ field: 'groupHeightPercent', value: 100 }],
+    '用户把存量非法值改成 100 时必须能写回 Host —— 这正是 Host 激活必须成功的理由')
+  assert.equal(numberInput(renderer).props.value, '100')
+  assert.equal(messageText(renderer), null, '修正后红字消失')
+})
+
 // ── 2. 写入失败：await 结果并显示可访问错误 ───────────────────────────────
 
 test('Host 拒绝：await 到结果后显示可访问错误，不静默', async (t) => {

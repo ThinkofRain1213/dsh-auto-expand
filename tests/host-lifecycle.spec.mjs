@@ -12,6 +12,11 @@
  *  - **设置源**：`syncFrom` 的等值链漏一个字段，该字段就能改、能写、但渲染层
  *    不跟随；`writeSeq` 若在「同值 no-op」上也递增，no-op 会取代更早一次
  *    尚未结算的失败，让那次失败失去对账资格，快照永远停在乐观值上。
+ *  - **存量非法高度值**：Task 10 一度让 Host schema 的 `z.transform` 在解析
+ *    设置文档时抛 `ValidationError`。schema 由 Loader 在**激活期**解析，因此
+ *    一个旧版本写下的 `NaN` / `1e308` 就足以让整个 Host 半边加载失败：
+ *    `apply` 不运行 → `configForms` 接管不上 → 用户失去「把值改回 100」的
+ *    修复入口。这是本节后半段的契约。
  *
  * 因此本文件用**假 cordis context + 假 configForms 表单**驱动真实 `apply` /
  * `settings.ts`，只替换与本契约无关的宿主实现（`@deepseek-ai/dsh-client-store`
@@ -62,10 +67,14 @@ registerHooks({
 })
 
 // 必须在 `registerHooks` 之后动态导入：静态导入的整个图在求值前就完成链接。
-const { apply } = await import('../src/index.ts')
+const {
+  apply, Config: HostConfig, GROUP_HEIGHT_PERCENT_FIELD,
+} = await import('../src/index.ts')
 const {
   DEFAULT_SETTINGS, attachSettingsForm, setAutoExpandSetting, settingsSource,
 } = await import('../src/client/settings.ts')
+const { groupHeight } = await import('../src/client/group-height.ts')
+const { MAX_GROUP_HEIGHT_PERCENT } = await import('../src/shared/group-height-validation.ts')
 
 // ── Host apply 生命周期 ────────────────────────────────────────────────
 
@@ -273,4 +282,141 @@ test('同值 no-op 写入不得取代更早失败的结算权', async (t) => {
   assert.equal(await first, false)
   assert.equal(settingsSource.getSnapshot().groupAutoExpand, true,
     '过期失败仍必须从 Host 权威快照对账：no-op 不得取代它的结算权')
+})
+
+// ── 存量非法高度值：激活必须成功，新非法写入必须被拒 ────────────────────
+//
+// ## 为什么 Host schema 必须「宽容」
+//
+// Task 10 一度让高度字段用 `z.transform` + `z.ValidationError` 拒绝
+// NaN / ±Infinity / 1e308 / 负数。**这看起来更严格，实际是一次回归**：
+//
+//  - schema 由 Loader 在**激活期**解析用户**已经存着**的设置文档；
+//  - 旧版本（`z.number().min(0)`）本来就把 NaN / +Infinity / 1e308 /
+//    MAX_VALUE 存了进去——它们正是「需要修复」的那批值；
+//  - 解析抛错 → Host 半边激活失败 → `apply` 不运行 → `configForms` 接管
+//    不上 → 设置页空着，用户**连改成 100 的入口都没有**。
+//
+// 正确的分工是「宽容解析 + 写入边界拒绝 + 渲染层兜底」：
+//
+//  1. Host schema 只做类型/默认值，绝不阻断激活；
+//  2. `setAutoExpandSetting`（UI 的唯一写入口）在**乐观投影之前**拒绝新的
+//     非法高度值；
+//  3. `groupHeight()` 用同一份共享判据兜底：存量非法值不生成任何内联样式，
+//     官方 CSS 原样生效。
+//
+// 代价（已知并接受）：绕过客户端直接写 Host 文档（另一个插件、手改 JSON）
+// 仍能存进非法值。后果只是「该字段不生效」，不会生成无效 CSS，也不会让插件
+// 无法加载——激活可用性优先于「Host 必须拒绝一切」的洁癖。
+
+/**
+ * 旧版本可能已经写进设置文档的高度值。
+ *
+ * - `NaN` / `+Infinity` / `1e308` / `MAX_VALUE` / `MAX_VALUE / 2`：
+ *   旧 schema（`z.number().min(0)`）全部接受；
+ * - `-1` / `-Infinity`：旧 schema 的 `.min(0)` 就拒绝，但设置文档仍可能
+ *   被其它写入方（手改 JSON、别的插件）留下，同样不得阻断激活。
+ */
+const LEGACY_PERCENT_VALUES = [
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.NEGATIVE_INFINITY,
+  1e308,
+  Number.MAX_VALUE,
+  Number.MAX_VALUE / 2,
+  -1,
+]
+
+test('存量非有限高度值不阻断 Host 激活：schema 解析、apply 与 configForms 接管都成立', (t) => {
+  t.after(() => { settingsSource.set({ ...DEFAULT_SETTINGS }) })
+
+  for (const legacy of LEGACY_PERCENT_VALUES) {
+    // 1. Host schema 必须能解析存量文档。抛错 = 激活前失败 = 修复入口消失。
+    let parsed
+    assert.doesNotThrow(() => {
+      parsed = HostConfig({ [GROUP_HEIGHT_PERCENT_FIELD]: legacy })
+    }, `存量值 ${String(legacy)} 不得让 Host schema 抛错（否则 apply 不会运行）`)
+
+    // 2. 值必须原样保留。静默改写成 100 虽然「安全」，但会让用户失去
+    //    「文档里到底存了什么」的对账依据；修复应当由用户显式完成。
+    const roundTripped = parsed[GROUP_HEIGHT_PERCENT_FIELD].get()
+    assert.ok(Object.is(roundTripped, legacy),
+      `存量值必须原样解析回来，实际 ${String(roundTripped)}`)
+
+    // 3. Host 半边仍能完成激活：注册 settings 依赖并关闭自动设置页。
+    const harness = makeHostHarness()
+    apply(harness.ctx)
+    assert.equal(harness.injectCalls.length, 1,
+      '激活路径必须执行到 inject：schema 抛错时这里一次都不会被调用')
+    harness.callbacks[0]()
+    assert.equal(harness.configureCalls.length, 1, 'settings 就绪后仍必须注册策略')
+    assert.deepEqual(harness.configureCalls[0].presentation, { auto: false })
+
+    // 4. 客户端 configForms 接管不抛错，快照保留存量值（用户因此能修复它）。
+    const form = makeForm({ ...DEFAULT_SETTINGS, groupHeightPercent: legacy })
+    const dispose = attachSettingsForm(form)
+    try {
+      assert.ok(Object.is(settingsSource.getSnapshot().groupHeightPercent, legacy),
+        'configForms 接管后必须读到存量值，而不是回落默认值')
+    } finally {
+      dispose()
+    }
+
+    // 5. 存量值必须「渲染安全」：不生成无效 CSS，官方 CSS 原样生效。
+    assert.equal(groupHeight({
+      groupAutoExpand: true,
+      capped: true,
+      isCurrent: true,
+      unlimited: false,
+      history: false,
+      percent: legacy,
+    }), null, `存量值 ${String(legacy)} 不得生成内联样式（min(NaNpx, …) 是无效声明）`)
+  }
+})
+
+test('新非法高度写入在乐观投影之前被拒绝：本地快照不变、Host 从未收到写入', async (t) => {
+  const form = makeForm(DEFAULT_SETTINGS)
+  /** 记录真正到达 Host 的写入。 */
+  const writes = []
+  form.set = async (field, value) => {
+    writes.push({ field, value })
+    return true
+  }
+  t.after(attachSettingsForm(form))
+
+  for (const invalid of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    1e308,
+    Number.MAX_VALUE,
+    -1,
+  ]) {
+    const before = settingsSource.getSnapshot()
+    assert.equal(await setAutoExpandSetting('groupHeightPercent', invalid), false,
+      `${String(invalid)} 是新的非法写入，必须被拒`)
+    assert.deepEqual(writes, [],
+      `${String(invalid)} 不得发起 Host 写入（拒绝必须早于 form.set）`)
+    assert.equal(settingsSource.getSnapshot(), before,
+      `${String(invalid)} 不得乐观投影：本地快照必须逐字不变（拒绝早于投影）`)
+  }
+})
+
+test('合法高度写入保持既有行为：乐观投影 + 恰好一次 Host 写入', async (t) => {
+  const form = makeForm(DEFAULT_SETTINGS)
+  const writes = []
+  form.set = async (field, value) => {
+    writes.push({ field, value })
+    return true
+  }
+  t.after(attachSettingsForm(form))
+
+  for (const valid of [150, 0, 2.5, MAX_GROUP_HEIGHT_PERCENT]) {
+    assert.equal(await setAutoExpandSetting('groupHeightPercent', valid), true,
+      `${valid} 是合法高度，必须被接受`)
+    assert.deepEqual(writes.at(-1), { field: 'groupHeightPercent', value: valid })
+    assert.equal(settingsSource.getSnapshot().groupHeightPercent, valid,
+      '合法写入必须乐观投影到本地快照')
+  }
+  assert.equal(writes.length, 4, '四次合法写入各发起一次 Host 写入')
 })

@@ -16,7 +16,6 @@
  */
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { isValidGroupHeightPercent } from './shared/group-height-validation.ts'
 
 /** 浏览器读取本插件设置时使用的命名空间（= 本 Loader entry id）。 */
 export const AUTO_EXPAND_NAMESPACE = 'auto-expand'
@@ -152,33 +151,35 @@ export const Config = z.object({
   [INSPECT_BUTTON_HIDE_SCOPE_FIELD]: z.union([...INSPECT_BUTTON_HIDE_SCOPES])
     .default(DEFAULT_INSPECT_BUTTON_HIDE_SCOPE).volatile(),
   [GROUP_HEIGHT_UNLIMITED_FIELD]: z.boolean().default(false).volatile(),
-  // 百分比接受**小数**（`2.5` → `min(10px, 1.25vh)`，是合法 CSS），但拒绝
-  // 非有限值、负数与派生乘法会溢出的值：它们会生成 `min(NaNpx, …)` /
-  // `min(Infinitypx, …)` 这类**无效声明**，浏览器静默忽略整条规则，表现为
-  // 「设了值却没反应」。
+  // 百分比接受**小数**（`2.5` → `min(10px, 1.25vh)`，是合法 CSS）。
   //
-  // 判据只有一份（`shared/group-height-validation.ts`），Host schema、
-  // 客户端纯函数与设置卡草稿共用。
+  // ## 为什么这里**故意不校验**（曾经的 `z.transform` 已撤销）
   //
-  // 为什么是 `z.transform` 而不是 `.refine()`：本仓库的 schemastery 没有
-  // refine（写了会 TypeError）。`z.number()` 本身接受 NaN / Infinity，
-  // 只能在 transform 回调里抛 `z.ValidationError` 拒绝。
+  // 这里一度用 `z.transform` + `z.ValidationError` 拒绝 `NaN` / `±Infinity` /
+  // `1e308` / 负数。**那是一次回归**：schema 由 Loader 在**激活期**解析用户
+  // **已经存着**的设置文档，而旧版本（`z.number().min(0)`）本来就把 `NaN` /
+  // `+Infinity` / `1e308` / `MAX_VALUE` 写了进去 —— 它们正是最需要修复的那批。
+  // 解析抛错 → Host 半边激活失败 → `apply` 不运行 → `configForms` 接管不上
+  // → 设置页空着，用户**连改成 100 的入口都没有**。
   //
-  // 注意 transform 的回调**只收到 value**（运行时不会传 options），因此
-  // 构造 ValidationError 时必须自己给一个空的 options；直接透传会读到
-  // `undefined.path` 而抛 TypeError。
-  [GROUP_HEIGHT_PERCENT_FIELD]: z.transform(
-    z.number(),
-    (value) => {
-      if (!isValidGroupHeightPercent(value)) {
-        throw new z.ValidationError(
-          `expected a finite non-negative height percentage whose derived CSS values stay finite, but got ${value}`,
-          {},
-        )
-      }
-      return value
-    },
-  ).default(DEFAULT_GROUP_HEIGHT_PERCENT).volatile(),
+  // `.min(0)` 同样不能恢复：它拒绝 `-1` / `-Infinity`，而那两类值也可能被
+  // 其它写入方（手改 JSON、别的插件）留在文档里，同样会阻断激活。
+  //
+  // 现在的分工（三处消费同一份判据，见 `shared/group-height-validation.ts`）：
+  //
+  //  1. **Host schema 宽容解析**：只做类型与默认值，绝不在激活期抛错；
+  //  2. **写入边界**：`setAutoExpandSetting`（`src/client/settings.ts`）在
+  //     **乐观投影之前**用共享判据拒绝新的非法高度值；
+  //  3. **渲染层兜底**：`groupHeight()` 对存量非法值不生成任何内联样式，
+  //     官方 CSS 原样生效 —— 界面照常可用、可编辑。
+  //
+  // ## 已知代价（接受）
+  //
+  // 绕过客户端直接写 Host 文档（另一个插件、改 JSON）仍能存进非法值。
+  // 后果只是「该字段不生效」：不会生成无效 CSS，也不会让插件无法加载。
+  // 激活可用性优先于「Host 必须拒绝一切」的洁癖 —— 拒绝不了的价值，
+  // 远小于把用户锁在设置页外面的代价。
+  [GROUP_HEIGHT_PERCENT_FIELD]: z.number().default(DEFAULT_GROUP_HEIGHT_PERCENT).volatile(),
   [GROUP_HEIGHT_HISTORY_FIELD]: z.boolean().default(false).volatile(),
 })
 

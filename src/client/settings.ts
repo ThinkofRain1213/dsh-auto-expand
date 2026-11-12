@@ -20,6 +20,7 @@ import {
   DEFAULT_INSPECT_BUTTON_HIDE_SCOPE, type InspectButtonHideScope,
 } from './inspect-button-scope.ts'
 import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
+import { isValidGroupHeightPercent } from '../shared/group-height-validation.ts'
 import { SETTINGS_NS, en, zh } from './locales.ts'
 import type {
   AutoExpandClientContext, ConfigForm, LocaleService,
@@ -267,6 +268,31 @@ export function installOptionalSettings(
 }
 
 /**
+ * 一个高度百分比是否是**新的可写值**。
+ *
+ * ## 为什么拒绝新非法写入的责任在这里，而不在 Host schema
+ *
+ * Host schema 由 Loader 在**激活期**解析用户已经存着的设置文档。在那里拒绝
+ * 非有限值会让存量 `NaN` / `1e308` 直接掐死激活（`apply` 不运行、
+ * `configForms` 接管不上，用户连修复入口都没有）。因此 Host schema 保持宽容，
+ * 「新写入必须合法」这一半责任落在本模块 —— 它是 UI 的唯一写入口
+ * （`settings-card.tsx` 的 `applySetting`）。
+ *
+ * 判据与渲染层（`groupHeight`）、设置卡草稿（`isInvalidDraft`）**共用同一份**
+ * 实现（`shared/group-height-validation.ts`），三处不可能漂移。
+ *
+ * @param field - 设置字段名。
+ * @param value - 待写入的值（运行时来自任意来源）。
+ * @returns 可以交给 Host 时为真。
+ */
+function isWritableSettingValue(field: keyof AutoExpandSettings, value: unknown): boolean {
+  // 只有高度百分比是「有限 + 派生乘法有限」的数值契约；其余字段由 schema 的
+  // 类型（boolean / 枚举 union）与设置卡的控件保证。
+  if (field !== GROUP_HEIGHT_PERCENT_FIELD) return true
+  return isValidGroupHeightPercent(value as number)
+}
+
+/**
  * 写入一个开关。
  *
  * 乐观：先更新本地快照，再写 Host。Host 明确拒绝时官方 `recover` 会通知
@@ -285,6 +311,11 @@ export function installOptionalSettings(
  * 返回 true（不写 Host）。若它照样递增 `writeSeq`，就会「取代」更早一次
  * 尚未结算的失败——那次失败的 `seq` 落后，失去对账资格，本地快照永远停在
  * 乐观值上，而 Host 从未接受它。no-op 不发起写入，自然也不该有结算权。
+ *
+ * 为什么**非法高度值在投影之前就返回 false**：`writeOptimistic` 会先把值写进
+ * 本地快照再交给 Host。非法值一旦投影，UI 会显示一个 Host 永远不会接受的高度，
+ * 而 `groupHeight` 又必须丢弃它——用户看到的是「输入被接受、但没反应」。
+ * 拒绝必须早于投影，也必须早于 `form.set`（Host 文档里绝不能出现新的非法值）。
  * @param field - 字段名。
  * @param value - 新值。
  * @returns 写入是否被 Host 接受。
@@ -293,6 +324,7 @@ export async function setAutoExpandSetting<Field extends keyof AutoExpandSetting
   field: Field,
   value: AutoExpandSettings[Field],
 ): Promise<boolean> {
+  if (!isWritableSettingValue(field, value)) return false
   const form = attached?.form
   // 读取当前值只用于判断这次是否是 no-op（真正的比较在 writeOptimistic 里）。
   const noop = settingsSource.getSnapshot()[field] === value

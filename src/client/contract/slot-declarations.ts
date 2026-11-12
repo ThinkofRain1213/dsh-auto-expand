@@ -11,9 +11,9 @@
  * 稳定且极小；引入整个 plugin-manager 依赖树只为拿一个类型不划算。
  *
  * **维护要点**：若上游改变了该槽位的 `kind`/`scope`/`owner`，本文件必须同步。
- * 漂移检测（P6）应把本文件列为对照项。上游权威定义的位置：
- * `packages/client/ui-plugin-manager/src/client/slot-contract.ts`
- * （搜索 `'plugins.bundle.config'`）。
+ *
+ * 克隆自 `slot-contract.ts` 的 `plugins.bundle.config` 槽位声明（只摘取一个槽位）。
+ * 上游：@deepseek-ai/dsh-client-ui-plugin-manager@0.2.2-rc.1，commit 66491b05e3
  */
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 

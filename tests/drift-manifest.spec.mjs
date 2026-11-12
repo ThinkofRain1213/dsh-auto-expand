@@ -4,16 +4,39 @@
  * 漂移检测的价值完全取决于清单是否完整：**新增克隆文件却忘了登记**时，
  * `pnpm drift` 会静默漏掉它，比没有漂移检测更危险（给人虚假的安全感）。
  *
- * 两条断言：
- *  1. 清单里的每个 `local` 都真实存在（改名/删除后清单必须同步）。
- *  2. 源码里每个声明了「克隆自」的文件都在清单里。
+ * 断言分五组：
+ *  1. 清单里的每个 `local` 都真实存在（改名/删除后清单必须同步）；
+ *  2. 源码里每个声明了「克隆自」的文件都在清单里；
+ *  3. 每个条目的 `sources` 都是合法、可解析的来源，`kind` 只有两种；
+ *  4. 清单引用的每个包短名都在 PACKAGES 里声明了版本与源码根；
+ *  5. 插件实际依赖的五个包都有来源登记，`slot-declarations.ts` 不得漏登记。
+ *
+ * 注意：这里**不再**硬编码「至少 15 个声明文件」这类阈值，也不再把包短名
+ * 写死成 `ui-chat` / `ui-conversation` 两个——那两者都会让检测在清单扩张时
+ * 空转。防漏登记由明确的代表性文件断言承担。
  */
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { test } from 'node:test'
-import { ENTRIES, PACKAGES } from '../scripts/upstream-manifest.mjs'
+import {
+  ENTRIES, PACKAGES, PACKAGE_ALIASES, normalizeSource,
+} from '../scripts/upstream-manifest.mjs'
 import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
+
+/** 插件实际依赖、必须有来源登记的包短名。 */
+const REQUIRED_PACKAGES = [
+  'ui-tool', 'ui-slots', 'ui-settings', 'ui-plugin-manager', 'ui-primitives',
+]
+
+/** 必须在扫描结果里出现的代表性克隆文件（防止检测逻辑空转）。 */
+const REPRESENTATIVE_CLONES = [
+  'src/client/assistant/AutoAssistantMarkdown.tsx',
+  'src/client/flow/AutoFlow.tsx',
+  'src/client/flow/flow-utils.ts',
+  'src/client/contract/chat-contract.ts',
+  'src/client/contract/slot-declarations.ts',
+]
 
 /**
  * 把平台路径转成正斜杠。
@@ -42,6 +65,24 @@ function collectSources(directory, out) {
   }
 }
 
+/**
+ * 读取文件头 16 行（出处固定写在文件头部）。
+ * @param file - 相对项目根的路径。
+ * @returns 头部文本。
+ */
+function readHead(file) {
+  return readFileSync(join(PROJECT_ROOT, file), 'utf8').split('\n').slice(0, 16).join('\n')
+}
+
+/**
+ * 判断文件头是否声明了克隆出处。
+ * @param head - 头部文本。
+ * @returns 是否声明。
+ */
+function declaresClone(head) {
+  return head.includes('克隆自') || /上游：@deepseek-ai\//.test(head)
+}
+
 test('清单里的每个本地文件都存在', () => {
   const missing = ENTRIES
     .filter(entry => !existsSync(join(PROJECT_ROOT, entry.local)))
@@ -54,48 +95,86 @@ test('每个克隆文件都已在清单里登记', () => {
   collectSources(join(PROJECT_ROOT, 'src', 'client'), files)
   const registered = new Set(ENTRIES.map(entry => entry.local))
 
-  // 头部注释里声明了克隆出处的文件，必须能在清单里找到。
-  // 只读前 16 行：出处固定写在文件头部。
-  const unregistered = []
-  let declaredCount = 0
+  const declared = new Set()
   for (const file of files) {
-    const head = readFileSync(join(PROJECT_ROOT, file), 'utf8').split('\n').slice(0, 16).join('\n')
-    const declared = head.includes('克隆自') || /上游：@deepseek-ai\//.test(head)
-    if (!declared) continue
-    declaredCount += 1
-    if (!registered.has(file)) unregistered.push(file)
+    if (declaresClone(readHead(file))) declared.add(file)
   }
+
+  const unregistered = [...declared].filter(file => !registered.has(file))
   assert.deepEqual(unregistered, [],
     `以下文件声明了克隆出处但未在 scripts/upstream-manifest.mjs 登记，\n`
     + `漂移检测会漏掉它们：\n${unregistered.join('\n')}`)
-  // 防止检测本身失效（注释写法变了、扫描路径写错）导致这条测试空转。
-  assert.ok(declaredCount >= 15,
-    `只识别到 ${declaredCount} 个声明了克隆出处的文件，检测逻辑可能已失效`)
-})
 
-test('清单里每个条目都有至少一个上游来源', () => {
-  for (const entry of ENTRIES) {
-    assert.ok(Array.isArray(entry.sources) && entry.sources.length > 0,
-      `${entry.local} 没有上游来源`)
-    for (const source of entry.sources) {
-      assert.match(source, /^[a-z-]+:/, `${entry.local} 的来源格式错误：${source}`)
-    }
-    assert.ok(entry.kind === 'verbatim' || entry.kind === 'partial',
-      `${entry.local} 的 kind 必须是 verbatim 或 partial，实际 ${entry.kind}`)
+  // 防空转：扫描结果必须覆盖代表性克隆文件（而不是硬编码一个总数阈值）。
+  for (const file of REPRESENTATIVE_CLONES) {
+    assert.ok(declared.has(file),
+      `扫描没有识别到 ${file} 的克隆出处；检测逻辑可能已失效（注释写法变了？）`)
   }
 })
 
-test('清单引用的包都在 PACKAGES 里声明了版本', () => {
+test('清单里每个条目都有至少一个合法的上游来源', () => {
+  const locals = new Set()
+  for (const entry of ENTRIES) {
+    assert.ok(!locals.has(entry.local), `清单里出现重复的本地文件：${entry.local}`)
+    locals.add(entry.local)
+    assert.ok(Array.isArray(entry.sources) && entry.sources.length > 0,
+      `${entry.local} 没有上游来源`)
+    assert.ok(entry.kind === 'verbatim' || entry.kind === 'partial',
+      `${entry.local} 的 kind 必须是 verbatim 或 partial，实际 ${entry.kind}`)
+    const normalized = entry.sources.map(source => normalizeSource(source).source)
+    assert.equal(new Set(normalized).size, normalized.length,
+      `${entry.local} 的来源存在重复：${normalized.join(', ')}`)
+    for (const source of normalized) {
+      assert.match(source, /^[a-z][a-z0-9-]*:.+$/, `${entry.local} 的来源格式错误：${source}`)
+    }
+  }
+})
+
+test('清单引用的包都在 PACKAGES 里声明了版本与源码根', () => {
+  const aliases = new Set(Object.keys(PACKAGE_ALIASES))
   for (const entry of ENTRIES) {
     for (const source of entry.sources) {
-      const alias = source.slice(0, source.indexOf(':'))
-      const known = alias === 'ui-chat' || alias === 'ui-conversation'
-      assert.ok(known, `${entry.local} 引用了未知的包短名：${alias}`)
+      const { alias, package: name } = normalizeSource(source)
+      assert.ok(aliases.has(alias), `${entry.local} 引用了未知的包短名：${alias}`)
+      assert.ok(Object.hasOwn(PACKAGES, name), `${entry.local} 引用的包未在 PACKAGES 声明：${name}`)
     }
+  }
+  for (const [alias, name] of Object.entries(PACKAGE_ALIASES)) {
+    assert.ok(Object.hasOwn(PACKAGES, name), `别名 ${alias} 指向未声明的包：${name}`)
   }
   for (const [name, info] of Object.entries(PACKAGES)) {
     assert.match(name, /^@deepseek-ai\//, `包名不合法：${name}`)
-    assert.match(info.version, /^\d+\.\d+\.\d+/, `${name} 的版本号不合法：${info.version}`)
-    assert.ok(info.sourceRoot.startsWith('packages/'), `${name} 的 sourceRoot 不合法：${info.sourceRoot}`)
+    assert.match(info.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, `${name} 的版本号不合法：${info.version}`)
+    assert.match(info.sourceRoot, /^packages\/client\/[a-z-]+\/src(?:\/client)?$/,
+      `${name} 的 sourceRoot 不合法：${info.sourceRoot}`)
+    assert.ok(Object.values(PACKAGE_ALIASES).includes(name), `${name} 没有对应的包短名`)
+  }
+})
+
+test('插件实际依赖的五个包都有来源登记', () => {
+  const referenced = new Set(ENTRIES.flatMap(entry => entry.sources.map(source => normalizeSource(source).alias)))
+  for (const alias of REQUIRED_PACKAGES) {
+    assert.ok(Object.hasOwn(PACKAGE_ALIASES, alias), `PACKAGE_ALIASES 缺少 ${alias}`)
+    assert.ok(referenced.has(alias),
+      `没有任何清单条目引用 ${alias}；该包的漂移不会进入检测`)
+  }
+})
+
+test('slot-declarations.ts 已登记为 ui-plugin-manager 的部分来源', () => {
+  const declared = ENTRIES.find(entry => entry.local === 'src/client/contract/slot-declarations.ts')
+  assert.ok(declared !== undefined,
+    'src/client/contract/slot-declarations.ts 是 ui-plugin-manager 槽位声明的最小重实现，必须登记')
+  assert.equal(declared.kind, 'partial')
+  const sources = new Set(declared.sources.map(source => normalizeSource(source).source))
+  assert.ok(sources.has('ui-plugin-manager:slot-contract.ts'),
+    `slot-declarations.ts 必须以 ui-plugin-manager:slot-contract.ts 为来源，实际：${[...sources].join(', ')}`)
+})
+
+test('清单本地路径必须是项目内相对路径', () => {
+  for (const entry of ENTRIES) {
+    assert.ok(!entry.local.startsWith('/') && !/^[A-Za-z]:/.test(entry.local),
+      `清单本地路径必须是相对路径：${entry.local}`)
+    assert.ok(!entry.local.split('/').includes('..'), `清单本地路径不得包含 ..：${entry.local}`)
+    assert.ok(!entry.local.includes('\\'), `清单本地路径必须使用正斜杠：${entry.local}`)
   }
 })

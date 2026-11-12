@@ -615,3 +615,46 @@ test('Host apply 只在 settings 就绪后注册策略（无 get 竞态、无缺
   assert.match(code, /configure\(\{ auto: false \}, host\.fiber\)/,
     '策略必须归属本插件 fiber，否则清理时无法注销')
 })
+
+// ── 发布门禁的跨文件契约（Task 3）─────────────────────────────────────
+//
+// 这三条把「门禁自己也要被门禁」的清单钉住：平台模块清单、内置模块判定方式
+// 与受跟踪产物清单一旦分叉，检查会静默失效而不是报错。
+
+test('check-pack 的平台模块清单与 tsdown 构建配置逐字一致', async () => {
+  // PLATFORM_MODULES 决定「哪些 import 必须保持 external」。tsdown 配置里
+  // 增删一个平台模块、check-pack 没跟上时，正向断言会漏掉整个模块；反过来
+  // 多列一个则会产生误报。两边必须逐字相同。
+  const { PLATFORM_MODULES } = await import('../scripts/check-pack.mjs')
+  const block = /const PLATFORM_MODULES = \[([\s\S]*?)\]/.exec(read('tsdown.config.ts'))
+  assert.ok(block !== null, 'tsdown.config.ts 必须声明 PLATFORM_MODULES')
+  const configured = [...block[1].matchAll(/'([^']+)'/g)].map(match => match[1])
+  assert.ok(configured.length > 0, 'tsdown.config.ts 的 PLATFORM_MODULES 不能为空')
+  assert.deepEqual([...PLATFORM_MODULES], configured,
+    'check-pack 的平台模块清单必须与 tsdown.config.ts 逐字一致')
+})
+
+test('check-pack 用 node:module 的 builtinModules 判定内置模块', () => {
+  // 旧实现用 `require(["']node:([a-z/]+)["']\)` 只认带 `node:` 前缀的形式，
+  // `require("fs")` 与 `require("fs/promises")` 都会被静默放行。内置模块清单
+  // 必须来自 Node 自己，而不是手写几个名字。
+  const source = read('scripts/check-pack.mjs')
+  assert.match(source, /import \{[^}]*\bbuiltinModules\b[^}]*\} from 'node:module'/,
+    '必须从 node:module 导入 builtinModules')
+  assert.match(source, /builtinModules\.includes\(/,
+    '必须用 builtinModules.includes 判定，而不是 ad hoc 名称列表')
+})
+
+test('verify-release 的受跟踪产物清单与 lib 实际 JS/map 一致', async () => {
+  // 「逐文件 tracked」的前提是清单本身完整：新增/删除产物时若忘了同步这里，
+  // 门禁会再次退化成 tracked.length>0。Task 6 加入 lib/types 后本契约自动跟随
+  // （类型声明不是 .js/.js.map，不在本清单里）。
+  const { TRACKED_ARTIFACTS } = await import('../scripts/verify-release.mjs')
+  const actual = readdirSync(join(PROJECT_ROOT, 'lib'))
+    .filter(name => name.endsWith('.js') || name.endsWith('.js.map'))
+    .map(name => `lib/${name}`)
+    .sort()
+  assert.ok(actual.length > 0, 'lib/ 下必须有构建产物')
+  assert.deepEqual([...TRACKED_ARTIFACTS].sort(), actual,
+    '受跟踪产物清单必须与 lib/ 下的实际 JS 与 map 完全一致')
+})

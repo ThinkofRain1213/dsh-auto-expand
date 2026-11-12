@@ -14,151 +14,224 @@
  * 所有输入都从 package.json 推导，因此改了版本号却没写 CHANGELOG 章节时，
  * 这里会失败——这正是想要的约束。
  *
+ * 两类曾经的失效方式：
+ *
+ *  - **跟踪断言太弱**：`git ls-files lib/` 只要有任意一个文件就成立，
+ *    `lib/client.js` 没入库也能发布。现在按 `TRACKED_ARTIFACTS` **逐文件**
+ *    断言存在且被跟踪；Task 6 再把 `lib/types/**` 加进清单。
+ *  - **不受控 I/O**：`.gitignore` / `locale/` 缺失时 `readFileSync` /
+ *    `readdirSync` 抛 ENOENT，本该是一条失败项，却变成连 PASS/FAIL 都没有的
+ *    堆栈。现在全部聚合成失败项。
+ *
  * 用法：
  *   pnpm verify:release
  *
  * 退出码：0 = 可以发布；1 = 有未通过项。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+/** 项目根目录（本文件在 scripts/ 下）。 */
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-const failures = []
 /**
- * 记录一条断言。
- * @param label - 断言名。
- * @param ok - 是否通过。
- * @param detail - 可选的补充说明。
+ * 必须入库的构建产物（`files` 里的 `lib` 由 CI 原样发布）。
+ *
+ * 当前是两份 JS 与客户端 sourcemap；Task 6 加入 `lib/types/**` 后在此扩展，
+ * `tests/contract-consistency.spec.mjs` 会守住清单与 `lib/` 实际产物一致。
  */
-const check = (label, ok, detail) => {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail === undefined ? '' : ` — ${detail}`}`)
-  if (!ok) failures.push(label)
-}
+export const TRACKED_ARTIFACTS = [
+  'lib/index.js',
+  'lib/client.js',
+  'lib/client.js.map',
+]
 
-// ── 读取输入 ────────────────────────────────────────────────────────────
-// 这些读取曾经直接裸跑，于是「CHANGELOG 缺失」这种本该被本脚本报出来的情况，
-// 反而变成一条 ENOENT 堆栈、一条 PASS/FAIL 都没有。读取失败要作为一条失败项报出。
-let manifest
-try {
-  manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
-} catch (error) {
-  console.error(`无法读取 package.json：${error.message}`)
-  process.exit(1)
-}
+/**
+ * 运行发布就绪性检查。
+ * @param {{ root?: string, log?: (message?: unknown) => void, trackedArtifacts?: readonly string[] }} [options] - 测试可指向受控夹具。
+ * @returns {{ code: number, failures: string[], name: string | null, version: string | null }} 结果。
+ */
+export function verifyRelease(options = {}) {
+  const root = options.root ?? ROOT
+  const log = options.log ?? console.log
+  const trackedArtifacts = options.trackedArtifacts ?? TRACKED_ARTIFACTS
 
-const { name, version, files, engines } = manifest
-const changelogPath = join(ROOT, 'CHANGELOG.md')
-let changelog = null
-try {
-  changelog = readFileSync(changelogPath, 'utf8')
-} catch {
-  changelog = null
-}
-
-console.log(`包名    : ${name}`)
-console.log(`版本    : ${version}`)
-console.log('')
-
-// ── 1. 版本一致 ─────────────────────────────────────────────────────────
-check('package.json 有 name 与 version', Boolean(name) && Boolean(version))
-
-if (changelog === null) {
-  check('CHANGELOG.md 存在', false)
-} else {
-  check('CHANGELOG.md 存在', true)
-  // 本版本对应的章节标题，例如 `## [0.1.0] — 2026-10-26`
-  const escaped = version.replace(/\./g, '\\.')
-  const heading = new RegExp(`^## \\[${escaped}\\][^\\n]*$`, 'm')
-  const section = changelog.match(heading)
-  check(`CHANGELOG 有 [${version}] 章节`, section !== null)
-
-  // 该章节不能再挂着「未发布」——那是给还没发的版本用的占位。
-  if (section !== null) {
-    const rest = changelog.slice(section.index + section[0].length)
-    const nextHeading = rest.search(/^## /m)
-    const body = nextHeading === -1 ? rest : rest.slice(0, nextHeading)
-    const titleLine = section[0]
-    const stillUnreleased = /未发布|unreleased/i.test(titleLine) || /未发布|unreleased/i.test(body.slice(0, 200))
-    check(`[${version}] 章节已标注发布日期（不带「未发布」）`, !stillUnreleased,
-      stillUnreleased ? '标题或开头仍写着「未发布」' : undefined)
-    // 发布日期要是个真实日期，别写占位符。
-    check(`[${version}] 章节标题含日期`, /\d{4}-\d{2}-\d{2}/.test(titleLine), titleLine.trim())
+  /** @type {string[]} */
+  const failures = []
+  /**
+   * 记录一条断言。
+   * @param {string} label - 断言名。
+   * @param {boolean} ok - 是否通过。
+   * @param {string} [detail] - 可选的补充说明。
+   */
+  const check = (label, ok, detail) => {
+    log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail === undefined ? '' : ` — ${detail}`}`)
+    if (!ok) failures.push(label)
   }
-}
 
-// ── 2. locale 文案 ──────────────────────────────────────────────────────
-// 插件列表里显示什么，取决于这两个文件；它们与 README 是两处独立的文案。
-for (const lang of ['zh', 'en']) {
-  const path = join(ROOT, 'locale', `${lang}.json`)
-  if (!existsSync(path)) {
-    check(`locale/${lang}.json 存在`, false)
-    continue
-  }
-  let parsed
+  // ── 读取输入 ──────────────────────────────────────────────────────────
+  // 这些读取曾经直接裸跑，于是「package.json 不可读」这种本该被本脚本报出来的
+  // 情况，反而变成一条 ENOENT 堆栈、一条 PASS/FAIL 都没有。
+  let manifest
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'))
+    manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   } catch (error) {
-    check(`locale/${lang}.json 是合法 JSON`, false, error.message)
-    continue
+    log(`无法读取 package.json：${error.message}`)
+    return { code: 1, failures: [`无法读取 package.json：${error.message}`], name: null, version: null }
   }
-  check(`locale/${lang}.json 是合法 JSON`, true)
-  const meta = parsed.meta ?? {}
-  check(`locale/${lang}.json 有 meta.title`, typeof meta.title === 'string' && meta.title.length > 0)
-  check(`locale/${lang}.json 有 meta.description`, typeof meta.description === 'string' && meta.description.length > 0)
-}
 
-// ── 3. 打包清单 ─────────────────────────────────────────────────────────
-check('package.json 有 files 数组', Array.isArray(files) && files.length > 0)
-
-if (Array.isArray(files)) {
-  // 发布必须带上的东西。
-  for (const required of ['lib', 'cordis.patch.yml', 'README.md', 'LICENSE', 'CHANGELOG.md']) {
-    check(`files 覆盖 ${required}`, files.includes(required))
-  }
-  // 不该发出去的：脚本与测试只用于开发。
-  for (const forbidden of ['scripts', 'tests']) {
-    check(`files 不包含 ${forbidden}/`, !files.includes(forbidden))
-  }
-  // locale 用通配符列出时要确认真的能匹配到文件。
-  if (files.includes('locale/*.json')) {
-    const localeFiles = readdirSync(join(ROOT, 'locale')).filter(f => f.endsWith('.json'))
-    check('files 的 locale/*.json 能匹配到文件', localeFiles.length > 0, `${localeFiles.length} 个`)
-  }
-}
-
-// ── 4. 构建产物已入库且与源码同步 ───────────────────────────────────────
-// 这条是本项目特有的：`files` 发的是仓库里的 `lib/`，而不是发布时现构建的产物。
-// 若 `lib/` 被 gitignore 或忘了提交，发出去的包会缺主入口。
-if (Array.isArray(files) && files.includes('lib')) {
-  for (const artifact of ['lib/index.js', 'lib/client.js']) {
-    check(`${artifact} 存在`, existsSync(join(ROOT, artifact)))
-  }
-  let tracked = []
+  const { name, version, files } = manifest
+  const changelogPath = join(root, 'CHANGELOG.md')
+  let changelog = null
   try {
-    tracked = execFileSync('git', ['ls-files', 'lib/'], { cwd: ROOT, encoding: 'utf8' })
-      .split('\n').filter(Boolean)
+    changelog = readFileSync(changelogPath, 'utf8')
   } catch {
-    tracked = []
+    changelog = null
   }
-  check('lib/ 已被 git 跟踪（CI 用它发布）', tracked.length > 0,
-    tracked.length === 0 ? 'lib/ 未入库，检查 .gitignore 或忘了 git add' : `${tracked.length} 个文件`)
-  check('.gitignore 不再忽略 lib/', !readFileSync(join(ROOT, '.gitignore'), 'utf8')
-    .split('\n').some(line => line.trim() === 'lib/'))
+
+  log(`包名    : ${name}`)
+  log(`版本    : ${version}`)
+  log('')
+
+  // ── 1. 版本一致 ───────────────────────────────────────────────────────
+  check('package.json 有 name 与 version', Boolean(name) && Boolean(version))
+
+  if (changelog === null) {
+    check('CHANGELOG.md 存在', false)
+  } else {
+    check('CHANGELOG.md 存在', true)
+    // 本版本对应的章节标题，例如 `## [0.1.0] — 2026-10-26`
+    const escaped = version.replace(/\./g, '\\.')
+    const heading = new RegExp(`^## \\[${escaped}\\][^\\n]*$`, 'm')
+    const section = changelog.match(heading)
+    check(`CHANGELOG 有 [${version}] 章节`, section !== null)
+
+    // 该章节不能再挂着「未发布」——那是给还没发的版本用的占位。
+    if (section !== null) {
+      const rest = changelog.slice(section.index + section[0].length)
+      const nextHeading = rest.search(/^## /m)
+      const body = nextHeading === -1 ? rest : rest.slice(0, nextHeading)
+      const titleLine = section[0]
+      const stillUnreleased = /未发布|unreleased/i.test(titleLine) || /未发布|unreleased/i.test(body.slice(0, 200))
+      check(`[${version}] 章节已标注发布日期（不带「未发布」）`, !stillUnreleased,
+        stillUnreleased ? '标题或开头仍写着「未发布」' : undefined)
+      // 发布日期要是个真实日期，别写占位符。
+      check(`[${version}] 章节标题含日期`, /\d{4}-\d{2}-\d{2}/.test(titleLine), titleLine.trim())
+    }
+  }
+
+  // ── 2. locale 文案 ────────────────────────────────────────────────────
+  // 插件列表里显示什么，取决于这两个文件；它们与 README 是两处独立的文案。
+  for (const lang of ['zh', 'en']) {
+    const path = join(root, 'locale', `${lang}.json`)
+    if (!existsSync(path)) {
+      check(`locale/${lang}.json 存在`, false)
+      continue
+    }
+    let text
+    try {
+      text = readFileSync(path, 'utf8')
+    } catch (error) {
+      check(`locale/${lang}.json 可读`, false, error.message)
+      continue
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch (error) {
+      check(`locale/${lang}.json 是合法 JSON`, false, error.message)
+      continue
+    }
+    check(`locale/${lang}.json 是合法 JSON`, true)
+    const meta = parsed.meta ?? {}
+    check(`locale/${lang}.json 有 meta.title`, typeof meta.title === 'string' && meta.title.length > 0)
+    check(`locale/${lang}.json 有 meta.description`, typeof meta.description === 'string' && meta.description.length > 0)
+  }
+
+  // ── 3. 打包清单 ───────────────────────────────────────────────────────
+  check('package.json 有 files 数组', Array.isArray(files) && files.length > 0)
+
+  if (Array.isArray(files)) {
+    // 发布必须带上的东西。
+    for (const required of ['lib', 'cordis.patch.yml', 'README.md', 'LICENSE', 'CHANGELOG.md']) {
+      check(`files 覆盖 ${required}`, files.includes(required))
+    }
+    // 不该发出去的：脚本与测试只用于开发。
+    for (const forbidden of ['scripts', 'tests']) {
+      check(`files 不包含 ${forbidden}/`, !files.includes(forbidden))
+    }
+    // locale 用通配符列出时要确认真的能匹配到文件。
+    if (files.includes('locale/*.json')) {
+      try {
+        const localeFiles = readdirSync(join(root, 'locale')).filter(file => file.endsWith('.json'))
+        check('files 的 locale/*.json 能匹配到文件', localeFiles.length > 0, `${localeFiles.length} 个`)
+      } catch (error) {
+        check('files 的 locale/*.json 能列出 locale 目录', false, error.message)
+      }
+    }
+  }
+
+  // ── 4. 构建产物已入库且与源码同步 ─────────────────────────────────────
+  // 这条是本项目特有的：`files` 发的是仓库里的 `lib/`，而不是发布时现构建的产物。
+  // 若 `lib/` 被 gitignore 或忘了提交，发出去的包会缺主入口。
+  if (Array.isArray(files) && files.includes('lib')) {
+    for (const artifact of trackedArtifacts) {
+      check(`${artifact} 存在`, existsSync(join(root, artifact)))
+    }
+
+    // 逐文件断言，而不是 `tracked.length > 0`：只提交一个产物时后者是绿的。
+    let tracked = null
+    // 用 spawnSync 而不是 execFileSync：后者在 Node 26 会把 git 的 stderr
+    // 直接回显，非仓库目录下先打一行 `fatal: not a git repository` 再给失败项。
+    const listing = spawnSync('git', ['ls-files', 'lib/'], { cwd: root, encoding: 'utf8' })
+    if (listing.error !== undefined || listing.status !== 0) {
+      const detail = listing.error?.message
+        ?? (listing.stderr.trim() || `git 以退出码 ${listing.status} 结束`)
+      check('lib/ 的 git 跟踪状态可读', false, detail)
+    } else {
+      tracked = listing.stdout.split('\n').filter(Boolean)
+    }
+    if (tracked !== null) {
+      for (const artifact of trackedArtifacts) {
+        check(`${artifact} 已被 git 跟踪`, tracked.includes(artifact),
+          tracked.includes(artifact) ? undefined : '未入库，检查 .gitignore 或忘了 git add')
+      }
+      log(`  lib/ 已跟踪 ${tracked.length} 个文件`)
+    }
+
+    let gitignore = null
+    try {
+      gitignore = readFileSync(join(root, '.gitignore'), 'utf8')
+    } catch (error) {
+      check('.gitignore 可读', false, error.message)
+    }
+    if (gitignore !== null) {
+      check('.gitignore 不再忽略 lib/', !gitignore
+        .split('\n').some(line => line.trim() === 'lib/'))
+    }
+  }
+
+  // ── 5. 没有误提交的产物 ───────────────────────────────────────────────
+  try {
+    const stray = readdirSync(root).filter(entry => entry.endsWith('.tgz'))
+    check('仓库根目录没有 .tgz 产物', stray.length === 0, stray.length > 0 ? stray.join(', ') : undefined)
+  } catch (error) {
+    check('仓库根目录可读', false, error.message)
+  }
+
+  // ── 汇总 ──────────────────────────────────────────────────────────────
+  log('')
+  if (failures.length === 0) {
+    log(`✅ 发布就绪：${name}@${version}`)
+    return { code: 0, failures, name, version }
+  }
+  log(`❌ ${failures.length} 项未通过：`)
+  for (const item of failures) log(`   - ${item}`)
+  return { code: 1, failures, name, version }
 }
 
-// ── 5. 没有误提交的产物 ─────────────────────────────────────────────────
-const stray = readdirSync(ROOT).filter(entry => entry.endsWith('.tgz'))
-check('仓库根目录没有 .tgz 产物', stray.length === 0, stray.length > 0 ? stray.join(', ') : undefined)
-
-// ── 汇总 ────────────────────────────────────────────────────────────────
-console.log('')
-if (failures.length === 0) {
-  console.log(`✅ 发布就绪：${name}@${version}`)
-  process.exit(0)
+if (import.meta.main) {
+  process.exit(verifyRelease().code)
 }
-console.log(`❌ ${failures.length} 项未通过：`)
-for (const item of failures) console.log(`   - ${item}`)
-process.exit(1)

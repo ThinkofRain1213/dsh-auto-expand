@@ -20,19 +20,24 @@
  * 直接比对本仓库产物与同级其它插件产物的**类名集合**，交集必须为空。
  * 这个判据不依赖任何内部实现细节：只要隔离成立，交集就是空的。
  *
+ * ## 反假绿
+ *
  * 一个同级插件都没有时报告 SKIP 而不是 PASS —— 缺少对照物时"通过"是假象。
+ * 仅仅 SKIP 还不够：**`compared === 0` 必须以非零退出**，否则这个门禁在
+ * 只有自己一个 checkout 的 worktree 里永远绿，却什么都没验证。
+ * 同类失效方式还有不受控 I/O：sibling 的 `package.json` / 产物不可读时旧实现
+ * 直接 `continue`，`compared` 依旧是 0，门禁照样通过。读取失败必须变成带原因的
+ * SKIP 项（而不是 ENOENT/EISDIR 堆栈），并且全部 skip 同样是非零的
+ * inconclusive。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-const SELF_ROOT = resolve(import.meta.dirname, '..')
-const PARENT = dirname(SELF_ROOT)
+/** 本仓库根目录（脚本在 `scripts/` 下）。 */
+export const SELF_ROOT = resolve(import.meta.dirname, '..')
 
-const failures = []
-const check = (label, ok, detail) => {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail === undefined ? '' : ` — ${detail}`}`)
-  if (!ok) failures.push(label)
-}
+/** 同级目录里不当作插件的条目。 */
+const IGNORED_ENTRIES = new Set(['node_modules', 'temp', 'backups'])
 
 /**
  * 从构建产物里取出所有 CSS Module 类名。
@@ -40,10 +45,10 @@ const check = (label, ok, detail) => {
  * 产物把编译后的 CSS 存成一个 JS 字符串常量，类名形如 `[hash]_[local]`：
  * hash 是 6~8 位（大小写字母、数字、`-`、`_`），local 以字母开头。
  * 只在 CSS 文本里扫，不扫整个 bundle —— 后者会把普通标识符也匹配进来。
- * @param file - `lib/client.js` 的路径。
- * @returns 类名集合。
+ * @param {string} file - `lib/client.js` 的路径。
+ * @returns {Set<string>} 类名集合。
  */
-function classNamesOf(file) {
+export function classNamesOf(file) {
   const source = readFileSync(file, 'utf8')
   const names = new Set()
   // 产物里每个样式表是一个 JS 字符串字面量，变量名带 rolldown 的去重后缀：
@@ -68,71 +73,188 @@ function classNamesOf(file) {
 
 /**
  * 找出同级目录里其它已构建的插件。
- * @returns `{ name, file }` 列表。
+ *
+ * 所有 I/O 失败都收进 `skipped` 并带原因：受控诊断，不得抛堆栈。
+ * @param {string} parent - 同级目录。
+ * @param {string} selfRoot - 本仓库根目录（跳过自己）。
+ * @returns {{ plugins: { name: string, file: string, dir: string }[], skipped: { path: string, reason: string }[] }} 结果。
  */
-function siblingPlugins() {
-  const found = []
-  for (const name of readdirSync(PARENT)) {
-    if (name === 'node_modules' || name === 'temp' || name === 'backups') continue
-    const dir = join(PARENT, name)
-    if (!statSync(dir).isDirectory()) continue
+export function siblingPlugins(parent, selfRoot) {
+  const plugins = []
+  const skipped = []
+  let entries
+  try {
+    entries = readdirSync(parent)
+  } catch (error) {
+    return { plugins, skipped, error }
+  }
+  for (const name of entries) {
+    if (IGNORED_ENTRIES.has(name) || name.startsWith('.')) continue
+    const dir = join(parent, name)
+    let stats
+    try {
+      stats = statSync(dir)
+    } catch (error) {
+      skipped.push({ path: dir, reason: `无法读取目录：${error.message}` })
+      continue
+    }
+    if (!stats.isDirectory()) continue
+    if (resolve(dir) === resolve(selfRoot)) continue
     const file = join(dir, 'lib', 'client.js')
-    if (resolve(dir) === SELF_ROOT || !existsSync(file)) continue
+    if (!existsSync(file)) continue
     // 只认真正的插件包：必须有 package.json 且声明了 client 导出。
     const pkgFile = join(dir, 'package.json')
-    if (!existsSync(pkgFile)) continue
+    if (!existsSync(pkgFile)) {
+      skipped.push({ path: dir, reason: '缺少 package.json，无法确认是插件包' })
+      continue
+    }
     let pkg
     try {
       pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
-    } catch {
+    } catch (error) {
+      skipped.push({ path: dir, reason: `无法读取 package.json：${error.message}` })
       continue
     }
     if (typeof pkg.name !== 'string' || !pkg.name.startsWith('dsh-')) continue
-    found.push({ name: pkg.name, file })
+    plugins.push({ name: pkg.name, file, dir })
   }
-  return found
+  return { plugins, skipped }
 }
 
-const selfName = JSON.parse(readFileSync(join(SELF_ROOT, 'package.json'), 'utf8')).name
-const selfFile = join(SELF_ROOT, 'lib', 'client.js')
+/**
+ * 运行隔离检查。
+ * @param {{ selfRoot?: string, parent?: string, log?: (message?: unknown) => void }} [options] - 测试可指向受控夹具。
+ * @returns {{ code: number, failures: string[], compared: number, skipped: { path: string, reason: string }[], selfName: string | null, selfClasses: number | null }} 结果。
+ */
+export function verifyCssIsolation(options = {}) {
+  const selfRoot = resolve(options.selfRoot ?? SELF_ROOT)
+  const parent = resolve(options.parent ?? dirname(selfRoot))
+  const log = options.log ?? console.log
+  /** @type {string[]} */
+  const failures = []
+  /** @type {{ path: string, reason: string }[]} */
+  const skipped = []
+  let compared = 0
 
-if (!existsSync(selfFile)) {
-  console.error(`未找到构建产物：${selfFile}`)
-  console.error('先跑 pnpm build 再来。')
-  process.exit(2)
-}
+  /**
+   * 记录一条断言。
+   * @param {string} label - 断言名。
+   * @param {boolean} ok - 是否通过。
+   * @param {string} [detail] - 补充说明。
+   */
+  const check = (label, ok, detail) => {
+    log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail === undefined ? '' : ` — ${detail}`}`)
+    if (!ok) failures.push(label)
+  }
 
-const selfClasses = classNamesOf(selfFile)
-console.log(`${selfName}：${selfClasses.size} 个 CSS Module 类名`)
-check('本插件产物里取到了类名', selfClasses.size > 0, String(selfClasses.size))
+  // ── 本插件产物 ────────────────────────────────────────────────────────
+  const selfPkgFile = join(selfRoot, 'package.json')
+  let selfName
+  try {
+    selfName = JSON.parse(readFileSync(selfPkgFile, 'utf8')).name
+  } catch (error) {
+    log(`无法读取 ${selfPkgFile}：${error.message}`)
+    return {
+      code: 2,
+      failures: [...failures, `无法读取 ${selfPkgFile}`],
+      compared,
+      skipped,
+      selfName: null,
+      selfClasses: null,
+    }
+  }
 
-const siblings = siblingPlugins()
-if (siblings.length === 0) {
-  console.log('')
-  console.log('SKIP  同级目录没有其它已构建的 dsh 插件 —— 缺少对照物，隔离性未验证')
-} else {
-  for (const sibling of siblings) {
-    const other = classNamesOf(sibling.file)
-    if (other.size === 0) {
-      console.log(`SKIP  ${sibling.name} 的产物里没有 CSS Module 类名`)
+  const selfFile = join(selfRoot, 'lib', 'client.js')
+  if (!existsSync(selfFile)) {
+    log(`未找到构建产物：${selfFile}`)
+    log('先跑 pnpm build 再来。')
+    return {
+      code: 2,
+      failures: [...failures, `未找到构建产物：${selfFile}`],
+      compared,
+      skipped,
+      selfName,
+      selfClasses: null,
+    }
+  }
+
+  let selfClasses
+  try {
+    selfClasses = classNamesOf(selfFile)
+  } catch (error) {
+    log(`无法读取构建产物 ${selfFile}：${error.message}`)
+    return {
+      code: 2,
+      failures: [...failures, `无法读取构建产物 ${selfFile}`],
+      compared,
+      skipped,
+      selfName,
+      selfClasses: null,
+    }
+  }
+
+  log(`${selfName}：${selfClasses.size} 个 CSS Module 类名`)
+  check('本插件产物里取到了类名', selfClasses.size > 0, String(selfClasses.size))
+
+  // ── 同级插件 ──────────────────────────────────────────────────────────
+  const siblings = siblingPlugins(parent, selfRoot)
+  if (siblings.error !== undefined) {
+    log(`无法列出同级目录 ${parent}：${siblings.error.message}`)
+    failures.push(`无法列出同级目录：${parent}`)
+    return { code: 1, failures, compared, skipped, selfName, selfClasses: selfClasses.size }
+  }
+  for (const item of siblings.skipped) {
+    skipped.push(item)
+    log(`SKIP  ${item.path} — ${item.reason}`)
+  }
+  if (siblings.plugins.length === 0) {
+    log('')
+    log('SKIP  同级目录没有其它已构建的 dsh 插件 —— 缺少对照物，隔离性未验证')
+  }
+
+  for (const sibling of siblings.plugins) {
+    let other
+    try {
+      other = classNamesOf(sibling.file)
+    } catch (error) {
+      const reason = `无法读取产物：${error.message}`
+      skipped.push({ path: sibling.dir, reason })
+      log(`SKIP  ${sibling.name} — ${reason}`)
       continue
     }
+    if (other.size === 0) {
+      skipped.push({ path: sibling.dir, reason: '产物里没有 CSS Module 类名' })
+      log(`SKIP  ${sibling.name} 的产物里没有 CSS Module 类名`)
+      continue
+    }
+    compared += 1
     const shared = [...selfClasses].filter(name => other.has(name)).sort()
-    console.log('')
-    console.log(`${sibling.name}：${other.size} 个 CSS Module 类名`)
+    log('')
+    log(`${sibling.name}：${other.size} 个 CSS Module 类名`)
     check(
       `与 ${sibling.name} 的类名无交集`,
       shared.length === 0,
       shared.length === 0 ? '交集为空' : `${shared.length} 个撞名：${shared.slice(0, 12).join(', ')}${shared.length > 12 ? ' …' : ''}`,
     )
     if (shared.length > 0) {
-      console.log('')
-      console.log('  撞名意味着两个插件的样式会互相作用。修法：给哈希输入加包名，')
-      console.log('  让 tsdown.config.ts 里传 filename: `${PACKAGE_NAME}/${identity}`。')
+      log('')
+      log('  撞名意味着两个插件的样式会互相作用。修法：给哈希输入加包名，')
+      log('  让 tsdown.config.ts 里传 filename: `${PACKAGE_NAME}/${identity}`。')
     }
   }
+
+  // compared = 0 是 inconclusive：没有对照物时"通过"是假象。
+  if (compared === 0) {
+    log('')
+    log('INCONCLUSIVE  没有实际比较任何同级插件产物（compared=0）—— 隔离性未验证')
+    failures.push('没有实际比较任何同级插件产物（compared=0）')
+  }
+
+  log('')
+  log(failures.length === 0 ? 'ALL CHECKS PASSED' : `${failures.length} CHECK(S) FAILED`)
+  return { code: failures.length === 0 ? 0 : 1, failures, compared, skipped, selfName, selfClasses: selfClasses.size }
 }
 
-console.log('')
-console.log(failures.length === 0 ? 'ALL CHECKS PASSED' : `${failures.length} CHECK(S) FAILED`)
-process.exit(failures.length === 0 ? 0 : 1)
+if (import.meta.main) {
+  process.exit(verifyCssIsolation().code)
+}

@@ -1,0 +1,24 @@
+{
+  // 公开类型声明产物。`pnpm build:types` 生成 lib/types/**，
+  // package.json 的 types / exports 指向它。
+  //
+  // 继承仓库 tsconfig 的 target/module/strict 等设置：声明产物必须与源码用
+  // 同一套解析规则，否则 `skipLibCheck:false` 的消费者会看到不同的模块形状。
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // 只产出 .d.ts，不产出任何 JS（JS 由 tsdown 负责）。
+    // `noEmit` 必须显式关掉：它从基类继承为 true，而 emitDeclarationOnly
+    // 只有在允许 emit 时才生效 —— 否则 `pnpm build:types` 静默产出空目录。
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    // 与 tsdown 的 outDir=lib 分开，避免两者互相覆盖。
+    "declarationDir": "lib/types",
+    // 不生成 .d.ts.map：产物只需 .d.ts，额外文件会让入库清单膨胀。
+    "declarationMap": false,
+    // 消费者侧不应看到 .ts/.tsx 扩展名（TS5097）。当前 TypeScript 在声明
+    // 产物里不会重写扩展名（源码里的 `.ts` 说明符在 .d.ts 里仍是解析得到的），
+    // 但官方推荐打开它；未来若行为变化，产物同样正确。
+    "rewriteRelativeImportExtensions": true
+  }
+}

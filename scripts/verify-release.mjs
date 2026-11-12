@@ -18,9 +18,13 @@
  *  - `lib/` 下有未入库的产物（新产物忘了 `git add`）——`files` 规则会把它
  *    漏掉，包缺文件却全绿；
  *  - 受跟踪产物清单与 `lib/` 实际 JS/map 不一致（清单本身退化成「只要有
- *    任意文件」）。Task 6 会把 `lib/types/**` 声明加进清单，因此这里的比较
- *    只取清单的 **JS/map 子集**：声明不是 `.js`/`.js.map`，由 Task 6 自己的
- *    断言守住，不能塞进本清单再要求它与 JS/map 完全相等。
+ *    任意文件」）。
+ *
+ * Task 6 追加**独立的声明清单**（{@link TRACKED_DECLARATIONS} 与整棵
+ * `lib/types/**` 的 tracked/存在性）。它与上面的 JS/map 子集比较是两条并行
+ * 断言：声明不是 `.js`/`.js.map`，塞进同一个清单再要求「清单与 JS/map 完全
+ * 相等」是自相矛盾的契约；反过来只比较 JS/map 又会让「声明忘了提交」静默
+ * 通过。
  *
  * 三条返回路径的 git 调用都带 `-c core.quotepath=false`：git 默认把非 ASCII
  * 路径转成八进制转义（`"lib/\344\270\255..."`），失败详情于是不可读、也无法
@@ -45,7 +49,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join, dirname, resolve } from 'node:path'
+import { join, dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** 项目根目录（本文件在 scripts/ 下）。 */
@@ -79,15 +83,32 @@ function isMain() {
 /**
  * 必须入库的构建产物（`files` 里的 `lib` 由 CI 原样发布）。
  *
- * 当前是两份 JS 与客户端 sourcemap；Task 6 加入 `lib/types/**` 后在此扩展。
- * 清单与 `lib/` 实际产物的比较只取 **JS/map 子集**（见
- * {@link bundleArtifactsOf}），声明由 Task 6 的独立断言守住。
+ * 当前是两份 JS 与客户端 sourcemap。**声明产物不在本清单里**：它们是
+ * {@link TRACKED_DECLARATIONS} 的独立契约。清单与 `lib/` 实际产物的比较只取
+ * **JS/map 子集**（见 {@link bundleArtifactsOf}），声明由
+ * {@link declarationArtifactsOf} 与 tracked 断言守住。
  */
 export const TRACKED_ARTIFACTS = [
   'lib/index.js',
   'lib/client.js',
   'lib/client.js.map',
 ]
+
+/**
+ * 必须入库的**公开声明入口**（`package.json` 的 `types` / `exports` 指向它们）。
+ *
+ * 只列两个入口不够：`lib/types/**` 下的其它 `.d.ts`（各模块的声明）同样会被
+ * `files: ["lib"]` 发布出去，忘了 `git add` 时「入口存在」仍然绿。因此除了
+ * 逐入口断言，还要断言**磁盘上的每个声明都被跟踪**、且**被跟踪的声明都还在
+ * 磁盘上**（`tsc` 换了产物布局时不会留下旧文件）。
+ */
+export const TRACKED_DECLARATIONS = [
+  'lib/types/index.d.ts',
+  'lib/types/client/index.d.ts',
+]
+
+/** 声明产物的根目录（仓库相对、正斜杠）。 */
+export const DECLARATIONS_ROOT = 'lib/types'
 
 /** `lib/` 里由 bundler 产出的产物后缀（类型声明不在此列）。 */
 const BUNDLE_SUFFIXES = ['.js', '.js.map']
@@ -108,14 +129,43 @@ export function bundleArtifactsOf(artifacts) {
 }
 
 /**
+ * 递归列出 `lib/types` 下的全部声明文件（仓库相对、正斜杠、按字典序）。
+ *
+ * 读取失败**向上抛**：调用方必须把它聚合成失败项，而不是让目录缺失退化成
+ * 「没有声明产物」的静默通过。
+ * @param {string} root - 项目根。
+ * @returns {string[]} 声明文件。
+ */
+export function declarationArtifactsOf(root) {
+  /** @type {string[]} */
+  const files = []
+  /**
+   * 递归。
+   * @param {string} directory - 绝对目录。
+   */
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const absolute = join(directory, entry.name)
+      if (entry.isDirectory()) walk(absolute)
+      else if (entry.isFile() && entry.name.endsWith('.d.ts')) {
+        files.push(relative(root, absolute).split(sep).join('/'))
+      }
+    }
+  }
+  walk(join(root, DECLARATIONS_ROOT))
+  return files.sort()
+}
+
+/**
  * 运行发布就绪性检查。
- * @param {{ root?: string, log?: (message?: unknown) => void, trackedArtifacts?: readonly string[] }} [options] - 测试可指向受控夹具。
+ * @param {{ root?: string, log?: (message?: unknown) => void, trackedArtifacts?: readonly string[], trackedDeclarations?: readonly string[] }} [options] - 测试可指向受控夹具。
  * @returns {{ code: number, failures: string[], name: string | null, version: string | null }} 结果。
  */
 export function verifyRelease(options = {}) {
   const root = options.root ?? ROOT
   const log = options.log ?? console.log
   const trackedArtifacts = options.trackedArtifacts ?? TRACKED_ARTIFACTS
+  const trackedDeclarations = options.trackedDeclarations ?? TRACKED_DECLARATIONS
 
   /** @type {string[]} */
   const failures = []
@@ -329,6 +379,63 @@ export function verifyRelease(options = {}) {
       const ignoring = rules.filter(rule => IGNORED_LIB_FORMS.has(rule))
       check('.gitignore 不再忽略 lib/', ignoring.length === 0,
         ignoring.length > 0 ? `发现忽略规则：${ignoring.join(', ')}` : undefined)
+    }
+  }
+
+  // ── 4b. 声明产物（Task 6，独立于 JS/map 子集）────────────────────────
+  // `package.json` 的 `types` / `exports` 现在指向 `lib/types/**`。声明与
+  // JS/map 是两条并行契约：
+  //  - 只比较 JS/map 时，声明忘了提交（或换了布局留下旧文件）仍然全绿；
+  //  - 把声明塞进 TRACKED_ARTIFACTS 再要求「清单与 JS/map 完全相等」，
+  //    那条契约必然变红（声明不是 .js/.js.map）。
+  // 因此这里单独断言：两个入口存在且被跟踪；磁盘上的每个 .d.ts 都被跟踪；
+  // 被跟踪的 .d.ts 都还在磁盘上；声明根目录不是「空目录假装通过」。
+  if (Array.isArray(files) && files.includes('lib')) {
+    for (const declaration of trackedDeclarations) {
+      check(`${declaration} 存在`, existsSync(join(root, declaration)))
+    }
+
+    /** @type {string[] | null} */
+    let onDisk = null
+    try {
+      onDisk = declarationArtifactsOf(root)
+    } catch (error) {
+      // 目录缺失是「构建没跑」的强信号，必须是失败项而不是 ENOENT 堆栈。
+      check('lib/types 声明产物清单可读', false, error.message)
+    }
+    if (onDisk !== null) {
+      check('lib/types 至少有一个声明产物', onDisk.length > 0,
+        onDisk.length === 0 ? '请先 pnpm build:types' : undefined)
+      for (const declaration of trackedDeclarations) {
+        check(`${declaration} 是声明产物清单的一项`, onDisk.includes(declaration),
+          onDisk.includes(declaration) ? undefined : `实际：${onDisk.join(', ') || '（空）'}`)
+      }
+    } else {
+      // 目录不可读时「至少有一个声明产物」同样不成立：把它作为独立失败项报出，
+      // 而不是让整组声明断言静默消失。
+      check('lib/types 至少有一个声明产物', false, '声明产物清单不可读')
+    }
+
+    // 逐文件断言「磁盘上的声明都已入库」：只列两个入口时，其它模块的 .d.ts
+    // 忘了 `git add` 仍然绿，而 `files: ["lib"]` 会把它一起发布出去。
+    const declarationListing = spawnSync('git', [
+      '-c', 'core.quotepath=false', 'ls-files', '--', `${DECLARATIONS_ROOT}/`,
+    ], { cwd: root, encoding: 'utf8' })
+    if (declarationListing.error !== undefined || declarationListing.status !== 0) {
+      const detail = declarationListing.error?.message
+        ?? (declarationListing.stderr.trim() || `git 以退出码 ${declarationListing.status} 结束`)
+      check('lib/types 的 git 跟踪状态可读', false, detail)
+    } else if (onDisk !== null) {
+      const trackedDeclarationsOnDisk = declarationListing.stdout.split('\n').filter(Boolean)
+      const untrackedDeclarations = onDisk.filter(declaration => !trackedDeclarationsOnDisk.includes(declaration))
+      check('lib/types 下每个声明产物都被 git 跟踪', untrackedDeclarations.length === 0,
+        untrackedDeclarations.length === 0 ? undefined : `请 git add：${untrackedDeclarations.join(', ')}`)
+      // 反向：index 里跟踪、磁盘上却没有 —— 换布局（或删模块）后留下的幽灵，
+      // 会让发布包声称含有一个并不存在的声明。
+      const missingDeclarations = trackedDeclarationsOnDisk.filter(declaration => !onDisk.includes(declaration))
+      check('被跟踪的声明产物都在磁盘上', missingDeclarations.length === 0,
+        missingDeclarations.length === 0 ? undefined : `磁盘缺少：${missingDeclarations.join(', ')}`)
+      log(`  lib/types 已跟踪 ${trackedDeclarationsOnDisk.length} 个声明（磁盘 ${onDisk.length} 个）`)
     }
   }
 

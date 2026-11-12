@@ -1,0 +1,20 @@
+{
+  "//": "官方声明兼容性（不是干净消费者）：同时加载官方 plugin-manager 声明与本仓库的 SlotMap 增强，skipLibCheck 必须为 false 才能观测 TS2717。上游声明图的缺失依赖由测试显式允许，只对本仓库文件与 TS2717 失败。",
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "esModuleInterop": true,
+    "verbatimModuleSyntax": false,
+    "jsx": "react-jsx",
+    "types": []
+  },
+  "include": [
+    "official-compat.ts",
+    "../../../src/client/contract/slot-declarations.ts"
+  ]
+}

@@ -444,7 +444,17 @@ test('peerDependencies 范围覆盖记录的上游版本（semver 门禁）', ()
       `${name} 的 peer 范围 ${range} 不覆盖记录版本 ${info.version}`)
     checked.push(name)
   }
-  assert.ok(checked.length > 0, '至少应检查到一个声明了 peer 范围的包')
+  // 不能退化成 `checked.length > 0`：删掉某一条 peer 范围时，剩下的任意一条
+  // 仍然能让它成立 —— 门禁于是静默缩水。这里钉死「哪些上游包确实有 peer 声明」，
+  // 新增/移除 peer 都必须显式更新本清单。
+  assert.deepEqual(checked.sort(), [
+    '@deepseek-ai/dsh-client-locale',
+    '@deepseek-ai/dsh-client-ui-chat',
+    '@deepseek-ai/dsh-client-ui-conversation',
+    '@deepseek-ai/dsh-client-ui-plugin-manager',
+    '@deepseek-ai/dsh-client-ui-primitives',
+    '@deepseek-ai/dsh-client-ui-slots',
+  ], '上游记录里带 peer 声明的包集合发生变化：请同步更新本清单而不是让它静默缩水')
 })
 
 // ── 滚动跟随：CSS 契约 ──────────────────────────────────────────────────

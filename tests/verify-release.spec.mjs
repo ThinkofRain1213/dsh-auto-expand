@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-import { TRACKED_ARTIFACTS, verifyRelease } from '../scripts/verify-release.mjs'
+import { TRACKED_ARTIFACTS, TRACKED_DECLARATIONS, verifyRelease } from '../scripts/verify-release.mjs'
 
 /** 本文件创建的临时目录，测试结束后统一清理。 */
 const tempDirs = []
@@ -81,8 +81,9 @@ function makeFixture(options = {}) {
   write(root, 'lib/index.js', 'export {}\n')
   write(root, 'lib/client.js', 'window.__ModuleLoader__ = {}\n')
   write(root, 'lib/client.js.map', '{"version":3}\n')
+  for (const declaration of TRACKED_DECLARATIONS) write(root, declaration, 'export {}\n')
   git(['init', '-q'], root)
-  git(['add', ...(options.track ?? TRACKED_ARTIFACTS)], root)
+  git(['add', ...(options.track ?? TRACKED_ARTIFACTS), ...TRACKED_DECLARATIONS], root)
   return root
 }
 
@@ -288,12 +289,11 @@ test('被修改的非 ASCII 已跟踪产物按原样报告（core.quotepath=fals
     '不得输出 git 的八进制转义路径（core.quotepath=false）')
 })
 
-// ── Task 6 前的清单契约（JS/map 子集）──────────────────────────────────
+// ── 清单契约：JS/map 子集（Task 5）与声明清单（Task 6）并行 ────────────
 //
-// Task 6 会把 `lib/types/**` 声明加进 TRACKED_ARTIFACTS。若这里仍要求
-// 「清单与 lib/ 的 JS/map 完全相等」，那条契约在 Task 6 落地时必然变红——
-// 声明不是 JS/map。比较必须只取清单的 JS/map **子集**，声明由 Task 6 的
-// 独立断言守住。
+// Task 6 把 `lib/types/**` 声明加进了发布物。若这里仍要求「清单与 lib/ 的
+// JS/map 完全相等」，那条契约在 Task 6 落地时必然变红——声明不是 JS/map。
+// 比较因此只取清单的 JS/map **子集**；声明由下面那组独立断言守住。
 
 test('受跟踪清单里的类型声明不参与 JS/map 子集比较', () => {
   const root = makeFixture()
@@ -304,4 +304,63 @@ test('受跟踪清单里的类型声明不参与 JS/map 子集比较', () => {
   assert.deepEqual(result.failures, [],
     `声明不在 JS/map 子集里，不应影响清单比较：${JSON.stringify(result.failures)}`)
   assert.equal(result.code, 0)
+})
+
+// ── 声明清单（Task 6）──────────────────────────────────────────────────
+//
+// 只列两个入口不够：`files: ["lib"]` 会把 `lib/types/**` 下的每个 `.d.ts`
+// 一起发布出去。忘了 `git add` 的其它模块声明、「换了产物布局」留下的幽灵
+// 文件、以及 `pnpm build:types` 根本没跑，都必须各自失败。
+
+test('声明入口存在性是一条独立断言', () => {
+  const root = makeFixture()
+  rmSync(join(root, 'lib', 'types', 'client', 'index.d.ts'))
+  const result = verifyRelease({ root, log: quiet })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/types/client/index.d.ts 存在'),
+    `声明入口缺失必须单独报失败：${JSON.stringify(result.failures)}`)
+})
+
+test('声明入口未被跟踪时逐文件失败', () => {
+  const root = makeFixture()
+  git(['rm', '--cached', '-q', 'lib/types/index.d.ts'], root)
+  const result = verifyRelease({ root, log: quiet })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/types 下每个声明产物都被 git 跟踪'),
+    `未入库的声明必须单独报失败：${JSON.stringify(result.failures)}`)
+})
+
+test('lib/types 下的其它声明忘了入库必须失败', () => {
+  // 只断言两个入口时，`lib/types/client/settings.d.ts` 没入库仍然绿。
+  const root = makeFixture()
+  write(root, 'lib/types/client/settings.d.ts', 'export type S = 1\n')
+  const result = verifyRelease({ root, log: quiet })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/types 下每个声明产物都被 git 跟踪'),
+    `非入口声明未入库也必须失败：${JSON.stringify(result.failures)}`)
+})
+
+test('被跟踪的声明在磁盘上缺失必须失败（幽灵产物）', () => {
+  const root = makeFixture()
+  write(root, 'lib/types/shared/extra.d.ts', 'export type E = 1\n')
+  git(['add', 'lib/types/shared/extra.d.ts'], root)
+  assert.equal(verifyRelease({ root, log: quiet }).code, 0, '基线夹具必须通过')
+  rmSync(join(root, 'lib', 'types', 'shared', 'extra.d.ts'))
+  const result = verifyRelease({ root, log: quiet })
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('被跟踪的声明产物都在磁盘上'),
+    `index 里有、磁盘上缺失的声明必须失败：${JSON.stringify(result.failures)}`)
+})
+
+test('lib/types 目录缺失时受控失败而不是 ENOENT', () => {
+  const root = makeFixture()
+  rmSync(join(root, 'lib', 'types'), { recursive: true, force: true })
+  let result
+  assert.doesNotThrow(() => {
+    result = verifyRelease({ root, log: quiet })
+  }, 'lib/types 缺失必须变成失败项')
+  assert.equal(result.code, 1)
+  assert.ok(result.failures.includes('lib/types 声明产物清单可读'),
+    `必须报告声明产物清单不可读：${JSON.stringify(result.failures)}`)
+  assert.ok(result.failures.includes('lib/types 至少有一个声明产物'))
 })

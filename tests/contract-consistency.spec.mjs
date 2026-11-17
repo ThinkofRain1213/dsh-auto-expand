@@ -421,6 +421,55 @@ test('两种新锁定原因的文案说明为什么该项无意义', async () =>
   assert.match(zh.gatedByNoManualRows, /无意义/)
 })
 
+// ── 文案与三个时机取值相容（Task 2 审查路由的 spec 缺口）────────────────
+
+test('总开关与时机描述不写死「该组结束后自动收起」', async () => {
+  // `workGroupDesc` 原写「该组结束后自动收起」、`groupTimingDesc` 原写
+  // 「每个操作组结束后，是否收起该组」：两者都与 `turn` / `never` 矛盾，
+  // 用户选「本轮回答完成时」或「不自动收起」时描述就在撒谎。
+  // 文案必须与三个取值都相容——总开关只说「按下方时机收起」，时机行只说「什么时候」。
+  const { zh, en } = await import('../src/client/locales.ts')
+  for (const [side, text] of [['zh.workGroupDesc', zh.workGroupDesc], ['zh.groupTimingDesc', zh.groupTimingDesc]]) {
+    assert.equal(/结束后自动收起/.test(text), false,
+      `${side} 不得写死「结束后自动收起」，否则与 turn / never 取值矛盾：${text}`)
+  }
+  for (const [side, text] of [['en.workGroupDesc', en.workGroupDesc], ['en.groupTimingDesc', en.groupTimingDesc]]) {
+    assert.equal(/once (?:the group|it) ends/i.test(text), false,
+      `${side} 不得写死「ends」，否则与 turn / never 取值矛盾：${text}`)
+  }
+  // 中性表述：总开关指向下方时机行，时机行回答「什么时候」。
+  assert.match(zh.workGroupDesc, /收起时机/, 'zh.workGroupDesc 必须指向下方的收起时机')
+  assert.match(zh.groupTimingDesc, /什么时候自动收起/, 'zh.groupTimingDesc 必须是「什么时候」的中性问法')
+  assert.match(en.workGroupDesc, /timing/i, 'en.workGroupDesc 必须指向下方的收起时机')
+  assert.match(en.groupTimingDesc, /when/i, 'en.groupTimingDesc 必须是 "when" 的中性问法')
+  // 时机行不得再读成「按组结束的布尔判断」（旧文案「每个操作组结束后，是否…」）。
+  assert.equal(/每个操作组结束后/.test(zh.groupTimingDesc), false,
+    `zh.groupTimingDesc 不得再假定「每个操作组结束后」：${zh.groupTimingDesc}`)
+  assert.equal(/是否/.test(zh.groupTimingDesc), false,
+    `zh.groupTimingDesc 不得写成「是否收起」式的组级布尔判断：${zh.groupTimingDesc}`)
+  assert.equal(/whether/i.test(en.groupTimingDesc), false,
+    `en.groupTimingDesc 不得写成 "whether ..." 式的组级布尔判断：${en.groupTimingDesc}`)
+})
+
+test('never 的锁定说明与位置无关并点名两项无意义的设置', async () => {
+  // 同一段文字被「收起条件」与「手动行处理」两行共用：说「此后的两项」
+  // 时，第二条理由行上会读成「此后还有两项」，与渲染顺序不符。
+  const { zh, en } = await import('../src/client/locales.ts')
+  for (const [side, text] of [['zh', zh.gatedByNeverTiming], ['en', en.gatedByNeverTiming]]) {
+    assert.equal(/(此后|以下|下一项|下面两项|next two|the following|below)/i.test(text), false,
+      `${side} 的 never 说明必须与位置无关（不点名「此后/下一项」）：${text}`)
+  }
+  // 必须点名两项设置本身，用户才知道灰掉的是哪两行。
+  for (const phrase of ['收起条件', '手动行处理']) {
+    assert.ok(zh.gatedByNeverTiming.includes(phrase),
+      `zh 的 never 说明必须点名「${phrase}」：${zh.gatedByNeverTiming}`)
+  }
+  for (const phrase of ['collapse condition', 'manual-row']) {
+    assert.ok(en.gatedByNeverTiming.includes(phrase),
+      `en 的 never 说明必须点名「${phrase}」：${en.gatedByNeverTiming}`)
+  }
+})
+
 test('行级 group 时机文案澄清为「所属操作组结束时」', async () => {
   // 新增组级时机后，旧的「随操作组收起」会被误读成新设置的视觉收起时机。
   // 枚举值与判据不变，只改文案（设计文档 §7.3）。

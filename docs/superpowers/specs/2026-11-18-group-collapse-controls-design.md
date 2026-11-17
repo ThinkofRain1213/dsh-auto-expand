@@ -1,9 +1,11 @@
-# 独立新需求：操作组收起编排与手动意图分层设计（待批准）
+# 独立新需求：操作组收起编排与手动意图分层设计（已实施）
 
 - 日期：2026-11-18
 - 项目：`dsh-auto-expand`
 - 当前基线：`main@c1fafd2` / 插件 `0.3.2` / DSH `0.2.2-rc.3`
-- 状态：三维模型已由用户选择；独立 builder 复审问题已裁决；完整设计待批准；未进入实现
+- 状态：三维模型已由用户选择；独立 builder 复审问题已裁决；设计已批准；
+  **已按本设计实施并通过完整门禁**（实施状态见 §15）。本文件其余部分的
+  已批准语义在实施过程中未作改动。
 
 ## 1. 本轮一句话
 
@@ -330,3 +332,32 @@ builder 指出旧实现会在 `autoOpen` 翻转时清 override，与保留手动
 主会话自审发现设置切换可能重开组。用户裁决：手动收起与手动重新展开都必须尊重；自动跟随的组可重算，但不得借设置切换清掉手动 override。
 
 三维模型由用户在后续讨论中选择：时机、条件、实际行处理各自独立；“仅在没有手动展开行时”下第三项无意义，必须锁定而非假装生效。
+
+## 15. 实施状态（2026-11-18）
+
+已按本设计实现，**已批准语义未作改动**。落点：
+
+| 设计条目 | 实现落点 |
+|---|---|
+| §6 三个设置与判据 | `src/shared/group-collapse.ts`（枚举 / 默认值 / `decideGroupCollapse`）、`src/index.ts`（Host schema）、`src/client/settings.ts`（Client 镜像） |
+| §7 设置页与逐级门控 | `src/client/settings-card-state.ts`、`src/client/settings-card.tsx`、`src/client/locales.ts` |
+| §9 手动意图与行登记 | `src/client/auto-disclosure.ts`、`src/client/manual-row-registry.ts`、`src/client/group-open-context.ts` |
+| §8 / §9.3 组级编排与一次性 reset | `src/client/flow/use-group-collapse.ts`、`src/client/flow/AutoGroupSeat.tsx` |
+| §10 焦点交接 | `src/client/flow/focus-on-collapse.ts`、`AutoGroupSeat.tsx`（交接用的 layout effect 注册在官方 `useGroupAction` 的隐藏 effect 之前） |
+
+验收覆盖：§12.1 的 15 条行为矩阵由 `tests/group-collapse.spec.mjs`、
+`tests/group-collapse-settings.spec.mjs`、`tests/settings-card-state.spec.mjs`、
+`tests/use-group-collapse.spec.mjs`、`tests/group-collapse-flow.spec.mjs`、
+`tests/manual-row-registry.spec.mjs` 覆盖；§12.2 焦点回归由
+`tests/focus-on-collapse.spec.mjs` 与 `tests/group-collapse-flow.spec.mjs` 覆盖；
+§12.3 工程验证中，`pnpm typecheck` / `pnpm build` / 全部 289 个测试 / `pnpm smoke`
+均通过，`pnpm drift` 为 0 漂移，`lib/` 二次构建无差异。`verify:css-isolation` 在
+本 worktree（`.agents/worktrees` 内、与同包另一 worktree 并存）命中已知假阳性：
+脚本把同包的另一 worktree 当作「别的插件」比较，类名必然相交；真实跨插件隔离由
+主会话在干净副本复核。
+
+实施期间修正的一处**文案**缺口（Task 2 审查路由，不改变已批准语义）：
+`workGroupDesc` 与 `groupTimingDesc` 原写死「结束后自动收起」，与 `turn` /
+`never` 取值矛盾；`gatedByNeverTiming` 原用「此后的两项」这类位置相关说法，
+而同一段文字被条件与手动行两行共用。三者已改为中性表述，并在
+`tests/contract-consistency.spec.mjs` 增加防回归断言。

@@ -244,7 +244,8 @@ export interface GroupCollapseController {
   readonly manualOpenCount: number
   readonly decision: GroupCollapseDecision
 }
-export function useGroupCollapseController(input: GroupCollapseInput): GroupCollapseController
+export type GroupCollapseControllerInput = Omit<GroupCollapseInput, 'manualOpenCount'>
+export function useGroupCollapseController(input: GroupCollapseControllerInput): GroupCollapseController
 ```
 
 - [ ] **Step 1: 写控制器与完整状态序列失败测试**
@@ -337,45 +338,65 @@ git add src/client/flow/focus-on-collapse.ts src/client/flow/AutoGroupSeat.tsx t
 git commit -m "fix: 自动收起前交接组内焦点"
 ```
 
-### Task 6: 文档、全量验证与可复现构建
+### Task 6: 文档、文案缺口修复、全量验证与可复现构建
 
 **Files:**
 - Modify: `README.md`
 - Modify: `spec/CAPABILITY-MATRIX.md`
 - Modify: `docs/superpowers/specs/2026-11-18-group-collapse-controls-design.md`（只标记实施状态，不改已批准语义）
+- Modify: `docs/superpowers/plans/2026-11-18-group-collapse-controls.md`（记录本任务吸收的文案缺口）
+- Modify: `src/client/locales.ts`
+- Modify: `tests/contract-consistency.spec.mjs`
+- Modify: `lib/`（构建产物）
 - No release metadata changes.
 
 **Interfaces:**
-- Consumes: Task 1–5 的最终行为。
-- Produces: 与三维设置和手动意图一致的用户文档及完整验证证据。
+- Consumes: Task 1–5 的最终行为，以及 Task 2 审查确认的文案 spec 缺口。
+- Produces: 与三维设置和手动意图一致的用户文档、无误导文案及完整验证证据。
 
-- [ ] **Step 1: 更新用户文档**
+- [ ] **Step 1: 修复 Task 2 审查路由来的文案缺口**
 
-README 增加三个设置的默认组合、逐级门控、整轮/不自动收起语义及手动意图优先级；明确旧有四个行级时机不变。能力矩阵记录默认行为、手动保留、条件跳过和官方焦点保护边界。不改版本号、CHANGELOG 或发布声明。
+Task 2 审查确认：`workGroupDesc` 仍写死「该组结束后自动收起」，与 `turn` /
+`never` 选项矛盾。必须处理，不得静默保留。
 
-- [ ] **Step 2: 跑完整项目门禁**
+- `workGroupDesc` 中英文改为「按下方收起时机自动收起」的中性语义。
+- `groupTimingDesc` 中英文改为「操作组什么时候自动收起」的中性语义。
+- `gatedByNeverTiming` 改为位置无关的点名说明：时机为「不自动收起」，没有收起
+  事件，收起条件与手动行处理两项都无意义；英文同步。
+- `tests/contract-consistency.spec.mjs` 增加防回归断言：总开关/时机描述不得再
+  写死「结束后自动收起」，且 `never` 锁说明必须点名两项设置、不得依赖位置。
+
+- [ ] **Step 2: 更新用户文档**
+
+README 增加三个设置的默认组合、逐级门控、整轮/不自动收起语义及手动意图优先级；
+明确旧有四个行级时机不变。能力矩阵记录默认行为、手动保留、条件跳过和官方焦点
+保护边界。不改版本号、CHANGELOG 或发布声明。
+
+- [ ] **Step 3: 跑完整项目门禁**
 
 Run: `pnpm verify`
 Expected: typecheck、build、全部测试、smoke、CSS 隔离均通过，`ALL CHECKS PASSED`。
 
-Run: `pnpm drift`
+Run: `pnpm drift -- --upstream <本机上游 checkout>`
 Expected: 无意外上游漂移；不得为掩盖误改而执行 `drift:record`。
 
-- [ ] **Step 3: 检查产物与工作区**
+- [ ] **Step 4: 检查产物与工作区**
 
 Run: `git diff --check`
 Expected: 无空白错误；源码和产物均为 LF。
 
 Run: `git add lib/; pnpm build; git diff --exit-code -- lib/`
-Expected: 第一轮 `verify` 产生的预期产物先暂存，第二次构建后没有新的未暂存差异，证明重复构建可复现。若出现 sourcemap 差异，先修 LF/构建来源，不提交不可复现产物。
+Expected: 第一轮 `verify` 产生的预期产物先暂存，第二次构建后没有新的未暂存差异，
+证明重复构建可复现。若出现 sourcemap 差异，先修 LF/构建来源，不提交不可复现产物。
 
-- [ ] **Step 4: 提交文档与最终产物**
+- [ ] **Step 5: 提交文档与最终产物**
 
 ```bash
-git add README.md spec/CAPABILITY-MATRIX.md docs/superpowers/specs/2026-11-18-group-collapse-controls-design.md lib/
+git add README.md spec/CAPABILITY-MATRIX.md docs/superpowers/specs/2026-11-18-group-collapse-controls-design.md docs/superpowers/plans/2026-11-18-group-collapse-controls.md src/client/locales.ts tests/contract-consistency.spec.mjs lib/
 git commit -m "docs: 记录操作组三维收起与手动意图语义"
 ```
 
-- [ ] **Step 5: 最终报告**
+- [ ] **Step 6: 最终报告**
 
-逐项报告三维行为矩阵、原始焦点复现、设置即时切换、完整测试数和构建证据。明确未发布、未推送、未改上游；真实 DSH 手工验收与发布需用户后续单独授权。
+逐项报告三维行为矩阵、原始焦点复现、设置即时切换、完整测试数和构建证据。明确
+未发布、未推送、未改上游；真实 DSH 手工验收与发布需用户后续单独授权。

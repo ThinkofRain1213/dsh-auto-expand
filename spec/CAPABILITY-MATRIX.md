@@ -1,6 +1,7 @@
 # 能力矩阵
 
 > 日期：2026-10-23（§1.2.1 于同日第二次查证后修订：思考与工具统一为四个时机）
+> 增补：2026-11-18（§1.2.2 操作组三维收起与手动意图层，**已实施**）
 > 状态：**已实施**（P8）。用户授权落盘。
 > 上游：`@deepseek-ai/dsh-client-ui-chat` / `dsh-client-ui-tool` @0.2.1-rc.3，commit `1f81c047fc`
 > （rc.2 → rc.3 已核对：本插件克隆的 29 个上游来源内容零漂移）
@@ -44,11 +45,13 @@
 
 | # | 能力 | 作用对象 | 官方现状 | 插件现状 | 状态 |
 |---|---|---|---|---|---|
-| B1 | 操作组 body 收起时机 | group body | 「正文出现」即收，且**只有一次** | 同官方（未偏离） | ✅ |
+| B1 | 操作组 body 收起时机 | group body | 「正文出现」即收，且**只有一次** | **可配置**：时机 × 条件 × 手动行处理三维，默认「组结束 + 总是允许 + 一并收起」 | ✅ P2 / 2026-11-18 |
 | B2 | **思考收起时机（默认）** | reasoning 行 | 手动 | 可配置，默认「下一批操作出现时」 | ✅ P8 |
 | B3 | **思考收起时机可配置** | reasoning 行 | — | ✅ 四选一（与工具相同） | ✅ P8 |
 | B4 | **工具收起时机** | 工具行 | 手动 | ✅ 四选一，默认「下一批操作出现时」 | ✅ P8 |
 | B5 | 整轮收起时机 | `turn-process` | `completion` / `next-input` | 未接管 | ✅ 官方 |
+| B6 | **有手动展开行时是否允许收组** | group body | 无此概念 | ✅ 二选一：总是允许（默认）/ 仅在没有手动展开行时 | ✅ 2026-11-18 |
+| B7 | **实际收组时对手动行的处理** | 组内手动展开行 | 无此概念 | ✅ 二选一：一并收起（默认）/ 保留展开状态 | ✅ 2026-11-18 |
 
 ### 1.3 C 组：官方入口的收纳（✅ P9）
 
@@ -238,7 +241,8 @@ group      = enabled
 两个字段**共用同一个类型与同一个取值列表**（`COLLAPSE_TIMINGS`），Host schema 里
 两者都是 `z.union([...COLLAPSE_TIMINGS])`。
 
-设置卡片从 3 行变成 **5 行**，按「操作组 / 思考 / 工具」**三组**排列——
+设置卡片从 3 行变成 **5 行**（P8 当期的规模；P9 后为 9 行，2026-11-18 起为
+12 行，见 §1.2.2），按「操作组 / 思考 / 工具」**三组**排列——
 同一对象的开关与时机**相邻**，读起来就是「这一层开不开、什么时候收」的连续两行：
 
 | 行 | 控件 | 内容 |
@@ -267,6 +271,80 @@ group      = enabled
 > B1 的「只有一次」很关键：group 的 `closed` 一旦置真就**永久**保持
 > （`ProcessGroup.refresh` 对 closed 组强制清空 summary）。
 > 所以「大段完成后收起」这类需求，实际上**与 B2 的现有行为重合**——见 §6.3。
+> （2026-11-18 起 B1 已可配置，见 §1.2.2；本段记录的是当时的限制，group `closed`
+> 仍是一次性信号，只是插件可以在它之后继续等整轮结束或干脆不收。）
+
+#### 1.2.2 操作组三维收起（2026-11-18，✅ 已实施）
+
+旧 B1 只有「组结束即收」一种行为。本轮把它拆成**三个正交维度**：时机、条件、
+实际收组时对手动行的处理。三者各自持久化，共享纯判据 `decideGroupCollapse()`。
+
+| 维度 | 字段 | 取值 | 默认 |
+|---|---|---|---|
+| 收起时机 | `groupCollapseTiming` | `group` / `turn` / `never` | `group`（每个操作组结束时） |
+| 收起条件 | `groupCollapseCondition` | `always` / `no-manual-rows` | `always`（总是允许） |
+| 手动行处理 | `groupManualRowPolicy` | `collapse` / `preserve` | `collapse`（一并收起） |
+
+**判据**（每个组独立计算，`shared/group-collapse.ts`）：
+
+```
+due             = timing === 'group' ? groupClosed
+                : timing === 'turn'  ? turnClosed
+                : false                       // 'never'
+conditionAllows = condition === 'always' || manualOpenCount === 0
+shouldCollapse  = groupAutoExpand && due && conditionAllows
+resetRows       = shouldCollapse && manualRowPolicy === 'collapse'
+```
+
+`manualOpenCount` 只统计 **`open === true && following === false`** 的行：自动展开的
+行（`following`）与用户手动收起的行都不计入。
+
+| 时机 | 条件 | 手动行处理 | 组结束时的行为 | 之后手动重开组 |
+|---|---|---|---|---|
+| `group` | `always` | `collapse` | 组与全部行收起 | 行全部收起 |
+| `group` | `always` | `preserve` | 组收起，手动行 override 保留 | 手动行仍展开 |
+| `group` | `no-manual-rows` | 锁定 | 有手动行则组保持；没有则收起 | 无需重开 |
+| `turn` | 任一（`no-manual-rows` 下策略锁定） | 任一 | 各组在自己的组结束后仍展开，`turnClosed` 时统一按条件与策略处理 | 同上 |
+| `never` | 锁定 | 锁定 | 组 body 不收 | — |
+
+**逐级门控**（`settings-card-state.ts`，与设计文档 §7.2 一致）：
+
+| 上层 | 被锁的下层 |
+|---|---|
+| `groupAutoExpand === false` | 时机、条件、手动行处理三行全锁（`workGroup`） |
+| `groupCollapseTiming === 'never'` | 条件、手动行处理锁（`never`）——没有收起事件 |
+| `groupCollapseCondition === 'no-manual-rows'` | 手动行处理锁（`no-manual-rows`）——真收起时必无手动行 |
+
+锁定只禁止输入、**不清空已保存值**；描述文案必须点名「为什么这一项没有意义」，
+且 `never` 的说明与位置无关（同一段文字被条件与策略两行共用）。
+
+**手动意图层**（`auto-disclosure.ts`）：`autoOpen` 翻转**不再清除**手动 override，
+只有 `resetVersion` 变化（`shouldCollapse` 的真实收起事件）才清除。组级 reset 与
+行级 reset 各有一个代次，渲染期派生态收敛，同一事件只递增一次。
+
+| 层 | 决定什么 | 信号 |
+|---|---|---|
+| 行内自动窗口 | 自动行此刻是否应展开 | `groupAutoExpand && group.data.closed !== true`（**未变**） |
+| 组 body 编排 | 组 body 何时收、条件、手动行处理 | 三维判据 `shouldCollapse` |
+| 手动意图 | 用户是否已接管 | `override`（跨自动翻转保留，仅 reset 清除） |
+
+**官方焦点保护边界**：上游 `useSearchableHidden` 在隐藏子树前，若焦点仍在子树内
+会调用 `reveal()` 撤回隐藏（官方有测试保证，本插件不改）。插件因此在
+`shouldCollapse && grouped && !open` 时先把焦点交给组标题按钮
+（`focus({ preventScroll: true })`），布局副作用先于官方隐藏副作用。约束：
+
+| 场景 | 是否交接焦点 |
+|---|---|
+| 插件自动收起、焦点在组 body 内 | **是** |
+| 插件自动收起、焦点在组外 | 否 |
+| 条件不允许收起（仍有手动行） | 否，组保持展开 |
+| 用户手动折叠、`beforematch`、官方整轮折叠 | 不变（与未安装插件一致） |
+
+**证据**：`tests/group-collapse.spec.mjs`（纯判据）、`tests/group-collapse-settings.spec.mjs`
+（两端字段与默认值）、`tests/settings-card-state.spec.mjs`（门控矩阵）、
+`tests/use-group-collapse.spec.mjs` + `tests/group-collapse-flow.spec.mjs`（控制器与
+真实 hook 序列）、`tests/focus-on-collapse.spec.mjs`（焦点回归）、
+`tests/contract-consistency.spec.mjs`（字段/枚举/文案契约）。
 
 ### 1.3 C 组：高度与滚动
 
@@ -294,9 +372,9 @@ group      = enabled
 | # | 约束 | 现状 |
 |---|---|---|
 | E1 | **历史轮次完全不受影响** | ✅ 本插件的核心承诺，未破坏 |
-| E2 | 手动覆盖优先（「先发生者」） | ✅ `useAutoDisclosure`：`autoOpen` 变化时丢弃手动覆盖 |
+| E2 | 手动覆盖优先（「先发生者」） | ✅ `useAutoDisclosure`：`override` **跨 `autoOpen` 翻转保留**，只有一次性 `resetVersion` 变化才清除（2026-11-18 修正；旧实现会丢弃手动覆盖） |
 | E3 | 搜索能命中折叠内容（`hidden="until-found"`） | ✅ 沿用官方 `searchable-hidden.ts` |
-| E4 | 焦点保护 | ✅ 沿用官方 |
+| E4 | 焦点保护 | ✅ 沿用官方；插件自动收起前先把组内焦点交给标题按钮，避免官方 `reveal()` 撤回本次收起（2026-11-18） |
 | E5 | 组标题在 `grouped` 时隐藏 | ✅ 同官方 |
 | E6 | 空 `assistant-step` 的 6px 间隙 | ✅ 插件用自己的 CSS 覆盖修掉 |
 
@@ -311,9 +389,9 @@ group      = enabled
 | ① 整轮 | `TurnProcessNodeView` | `ui-chat` | 未接管（刻意） | — |
 | flow | `ChatFlow` | `ui-chat` | `wrapEntry` 替 `entry.component` | ✅ `AutoFlow` |
 | node seat | `ChatNodeSeat` | `ui-chat` | `wrapEntry` | ✅ `AutoNodeSeat` |
-| ② group seat | `ChatGroupSeat` | `ui-chat` | `wrapEntry` | ✅ `AutoGroupSeat` |
+| ② group seat | `ChatGroupSeat` | `ui-chat` | `wrapEntry` | ✅ `AutoGroupSeat`（含三维收起编排、手动行登记与焦点交接） |
 | ③ assistant 链 | `AssistantNodeView` → `AssistantMarkdown` → `ReasoningRow` | `ui-chat` | `wrapEntry` + 克隆 | ✅ 三个克隆 |
-| ④ **工具行** | `ToolCallTree` → `ToolRow` | **`ui-tool`** | **`wrapEntry` 包裹 + 覆盖 `useDisclosure` prop** | ❌ 未做 |
+| ④ **工具行** | `ToolCallTree` → `ToolRow` | **`ui-tool`** | **`wrapEntry` 包裹 + 覆盖 `useDisclosure` prop** | ✅ `AutoToolCallTree`（P7/P9，**零新增克隆**） |
 
 ### 2.1 一个此前未被利用的机制：`useDisclosure` 是可注入的 slot hook
 

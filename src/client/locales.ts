@@ -32,11 +32,16 @@ export const SETTINGS_NS = 'autoExpand'
 /** 中文文案。 */
 export const zh = {
   workGroupTitle: '自动展开操作组',
-  workGroupDesc: '当前运行的一轮里，操作组默认展开；该组结束后自动收起。',
+  // 总开关的描述**不得写死收起时机**：时机可选「本轮回答完成时」与
+  // 「不自动收起」，写死「结束后自动收起」时三种取值里有两种与描述矛盾
+  // （Task 2 审查路由的 spec 缺口）。这里只说明「会收起」与「时机在下方」。
+  workGroupDesc: '当前运行的一轮里，操作组默认展开，并按下方收起时机自动收起。',
   // 组级收起三维：总开关之后依次是「时机 → 条件 → 手动行处理」，
   // 与门控层级一致。选项顺序由 shared/group-collapse.ts 的常量决定。
   groupTimingTitle: '操作组收起时机',
-  groupTimingDesc: '每个操作组结束后，是否收起该组。',
+  // 描述同样必须与三个选项都相容：不能写「每个操作组结束后，是否…」，
+  // 那会把 `turn` / `never` 读成「仍是按组结束」。中性说法是「什么时候」。
+  groupTimingDesc: '操作组什么时候自动收起。',
   groupTimingGroup: '每个操作组结束时',
   groupTimingTurn: '本轮回答完成时',
   groupTimingNever: '不自动收起',
@@ -93,7 +98,11 @@ export const zh = {
   gatedByTool: '由「自动展开工具结果」控制，现已关闭',
   // 组级三维的两种上层锁定原因：必须说清「为什么这一项没有意义」，
   // 否则灰掉的下拉只会被读成坏掉的控件（设计文档 §7.2）。
-  gatedByNeverTiming: '收起时机为「不自动收起」，没有收起事件，此后的两项设置无意义',
+  //
+  // `gatedByNeverTiming` 由「收起条件」与「手动行处理」**两行共用**，所以
+  // 说明必须与位置无关：点名那两项本身，不用「此项」「下面一项」这类
+  // 依赖渲染顺序的说法（同一段文字在两行里各出现一次）。
+  gatedByNeverTiming: '收起时机为「不自动收起」，没有收起事件，收起条件与手动行处理两项都无意义',
   gatedByNoManualRows: '收起条件为「仅在没有手动展开行时」，真正收起时必无手动行，此项无意义',
   heightUnlimitedTitle: '不限制高度',
   heightUnlimitedDesc: '操作组内容全部展开，随对话滚动；开启时下面的百分比不生效。',
@@ -117,9 +126,10 @@ export const zh = {
 /** 英文文案。 */
 export const en = {
   workGroupTitle: 'Auto-expand process groups',
-  workGroupDesc: 'Show each process group in the running turn; fold it once the group ends.',
+  // 与中文同步：只说明「会收起」与「时机在下方」，不写死任何一种时机。
+  workGroupDesc: 'Show each process group in the running turn; it folds at the collapse timing set below.',
   groupTimingTitle: 'Process group collapse timing',
-  groupTimingDesc: 'Whether each process group is collapsed once it ends.',
+  groupTimingDesc: 'When process groups collapse automatically.',
   groupTimingGroup: 'When each process group ends',
   groupTimingTurn: 'When the turn completes',
   groupTimingNever: 'Never collapse automatically',
@@ -154,7 +164,7 @@ export const en = {
   gatedByWorkGroup: 'Controlled by "Auto-expand process groups"; currently off',
   gatedByReasoning: 'Controlled by "Auto-expand reasoning"; currently off',
   gatedByTool: 'Controlled by "Auto-expand tool results"; currently off',
-  gatedByNeverTiming: 'Collapse timing is "Never collapse automatically", so there is no collapse event and the next two settings have no effect',
+  gatedByNeverTiming: 'Collapse timing is "Never collapse automatically", so there is no collapse event and both the collapse condition and the manual-row handling have no effect',
   gatedByNoManualRows: 'Collapse condition is "Only when no manually expanded rows", so no manual rows exist when the group actually collapses and this setting has no effect',
   heightUnlimitedTitle: 'No height limit',
   heightUnlimitedDesc: 'Show the whole group, scrolling with the conversation; the percentage below is ignored.',

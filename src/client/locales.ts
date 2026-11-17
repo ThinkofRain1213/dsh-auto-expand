@@ -33,6 +33,21 @@ export const SETTINGS_NS = 'autoExpand'
 export const zh = {
   workGroupTitle: '自动展开操作组',
   workGroupDesc: '当前运行的一轮里，操作组默认展开；该组结束后自动收起。',
+  // 组级收起三维：总开关之后依次是「时机 → 条件 → 手动行处理」，
+  // 与门控层级一致。选项顺序由 shared/group-collapse.ts 的常量决定。
+  groupTimingTitle: '操作组收起时机',
+  groupTimingDesc: '每个操作组结束后，是否收起该组。',
+  groupTimingGroup: '每个操作组结束时',
+  groupTimingTurn: '本轮回答完成时',
+  groupTimingNever: '不自动收起',
+  groupConditionTitle: '操作组收起条件',
+  groupConditionDesc: '到达收起时机后，组内仍有手动展开的行时是否仍收起。',
+  groupConditionAlways: '总是允许',
+  groupConditionNoManualRows: '仅在没有手动展开行时',
+  manualRowPolicyTitle: '实际收起时，手动展开行',
+  manualRowPolicyDesc: '组真正收起时，对手动展开的行如何处理。',
+  manualRowPolicyCollapse: '一并收起',
+  manualRowPolicyPreserve: '保留展开状态',
   reasoningTitle: '自动展开思考过程',
   reasoningDesc: '思考内容默认展开；按下方时机自动折叠。',
   toolTitle: '自动展开工具结果',
@@ -43,7 +58,8 @@ export const zh = {
   // ⚠️ 这条文案里嵌着 `workGroupTitle` 的原文：改标题必须同步改这里，
   // 否则界面会显示一个已经不存在的开关名。
   //
-  // 键名用 `gatedByWorkGroup` 而非 `reasoningGated`：现在被两行共用。
+  // 键名用 `gatedByWorkGroup` 而非 `reasoningGated`：现在被多行共用
+  // （思考/工具/组级三维都受总开关门控）。
   reasoningTimingTitle: '思考收起时机',
   reasoningTimingDesc: '这条思考什么时候收起。',
   toolTimingTitle: '工具收起时机',
@@ -56,7 +72,9 @@ export const zh = {
   timingSelf: '本条完成时',
   timingNextCall: '下一条操作出现时',
   timingNextNode: '下一批操作出现时',
-  timingGroup: '随操作组收起',
+  // 行级 `group` 时机：指该行所属操作组的生命周期结束，而非视觉收起动作。
+  // 新增组级时机后，「随操作组收起」会被误读成新设置的收起动作。
+  timingGroup: '所属操作组结束时',
   // P9：查看按钮的隐藏范围。三档从松到紧，「不隐藏」是默认值 = 行为不变。
   //
   // 「运行中隐藏」的判据是「这一行按**收起时机**是否还展开着」，不是「操作组
@@ -73,6 +91,10 @@ export const zh = {
   gatedByWorkGroup: '由「自动展开操作组」控制，现已关闭',
   gatedByReasoning: '由「自动展开思考过程」控制，现已关闭',
   gatedByTool: '由「自动展开工具结果」控制，现已关闭',
+  // 组级三维的两种上层锁定原因：必须说清「为什么这一项没有意义」，
+  // 否则灰掉的下拉只会被读成坏掉的控件（设计文档 §7.2）。
+  gatedByNeverTiming: '收起时机为「不自动收起」，没有收起事件，此后的两项设置无意义',
+  gatedByNoManualRows: '收起条件为「仅在没有手动展开行时」，真正收起时必无手动行，此项无意义',
   heightUnlimitedTitle: '不限制高度',
   heightUnlimitedDesc: '操作组内容全部展开，随对话滚动；开启时下面的百分比不生效。',
   heightPercentTitle: '展开高度（%）',
@@ -96,6 +118,19 @@ export const zh = {
 export const en = {
   workGroupTitle: 'Auto-expand process groups',
   workGroupDesc: 'Show each process group in the running turn; fold it once the group ends.',
+  groupTimingTitle: 'Process group collapse timing',
+  groupTimingDesc: 'Whether each process group is collapsed once it ends.',
+  groupTimingGroup: 'When each process group ends',
+  groupTimingTurn: 'When the turn completes',
+  groupTimingNever: 'Never collapse automatically',
+  groupConditionTitle: 'Process group collapse condition',
+  groupConditionDesc: 'Whether a group still collapses when it holds rows you expanded manually.',
+  groupConditionAlways: 'Always allow',
+  groupConditionNoManualRows: 'Only when no manually expanded rows',
+  manualRowPolicyTitle: 'Manually expanded rows on collapse',
+  manualRowPolicyDesc: 'How rows you expanded manually are handled when the group actually collapses.',
+  manualRowPolicyCollapse: 'Collapse them too',
+  manualRowPolicyPreserve: 'Keep them expanded',
   reasoningTitle: 'Auto-expand reasoning',
   reasoningDesc: 'Show reasoning by default; fold it at the timing below.',
   toolTitle: 'Auto-expand tool results',
@@ -107,7 +142,7 @@ export const en = {
   timingSelf: 'When this row finishes',
   timingNextCall: 'When the next operation appears',
   timingNextNode: 'When the next batch appears',
-  timingGroup: 'With the process group',
+  timingGroup: 'When its process group ends',
   inspectScopeTitle: 'Hide the Inspect button',
   inspectScopeDesc: 'Only affects tool rows — reasoning rows have no such button.',
   inspectScopeDescCurrent: 'Only affects tool rows. Once a row folds, the plugin stops controlling it and official behavior returns.',
@@ -119,6 +154,8 @@ export const en = {
   gatedByWorkGroup: 'Controlled by "Auto-expand process groups"; currently off',
   gatedByReasoning: 'Controlled by "Auto-expand reasoning"; currently off',
   gatedByTool: 'Controlled by "Auto-expand tool results"; currently off',
+  gatedByNeverTiming: 'Collapse timing is "Never collapse automatically", so there is no collapse event and the next two settings have no effect',
+  gatedByNoManualRows: 'Collapse condition is "Only when no manually expanded rows", so no manual rows exist when the group actually collapses and this setting has no effect',
   heightUnlimitedTitle: 'No height limit',
   heightUnlimitedDesc: 'Show the whole group, scrolling with the conversation; the percentage below is ignored.',
   heightPercentTitle: 'Expanded height (%)',

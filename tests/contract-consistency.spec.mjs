@@ -231,10 +231,14 @@ test('两个时机下拉共用同一份选项（思考与工具对称）', () =>
   const source = read('src/client/settings-card.tsx')
   assert.equal(/reasoningTimingOptions/.test(source), false, '不应再有思考专用选项列表')
   assert.equal(/toolTimingOptions/.test(source), false, '不应再有工具专用选项列表')
-  // 卡片现在有三个下拉：两个时机 + 一个隐藏范围。时机那两个必须共用。
+  // 卡片现在有六个下拉：操作组三维（时机/条件/手动行）+ 两个行级时机 + 隐藏范围。
+  // 两个行级时机必须共用 timingOptions；组级三维各有自己的取值集合。
+  // 顺序即卡片里的渲染顺序：组级三行在总开关之后，行级两行在其后。
   const usages = [...source.matchAll(/options=\{(\w+)\}/g)].map(match => match[1])
-  assert.deepEqual(usages, ['timingOptions', 'timingOptions', 'scopeOptions'],
-    '两个时机下拉共用 timingOptions；隐藏范围用自己那一份 scopeOptions')
+  assert.deepEqual(usages, [
+    'groupTimingOptions', 'groupConditionOptions', 'manualRowPolicyOptions',
+    'timingOptions', 'timingOptions', 'scopeOptions',
+  ], '组级三维用共享枚举生成的三个列表；两个行级时机共用 timingOptions；隐藏范围用自己的 scopeOptions')
 })
 
 // ── 操作组三维收起（group + always + collapse）──────────────────────────
@@ -327,6 +331,103 @@ test('客户端快照的读取与相等比较覆盖三个新字段', () => {
       new RegExp(`next\\.${field}\\s*===\\s*current\\.${field}`),
       `sync() 的比较必须包含 ${field}，否则该字段变化不会通知订阅者`)
   }
+})
+
+test('三个新下拉的选项顺序来自共享枚举，标签键覆盖全部取值', () => {
+  // 选项顺序写死在这里会与 shared 常量漂移：Host 存的是枚举值，UI 显示的是
+  // 标签；两者对不上时用户选「本轮回答完成时」却存进 'group'。
+  const card = read('src/client/settings-card.tsx')
+  for (const list of [
+    'GROUP_COLLAPSE_TIMINGS', 'GROUP_COLLAPSE_CONDITIONS', 'GROUP_MANUAL_ROW_POLICIES',
+  ]) {
+    assert.match(card, new RegExp(`${list}\\.map\\(`),
+      `卡片必须用共享的 ${list} 生成下拉选项，不得另写一份顺序`)
+  }
+  // 每个取值都必须有标签键（写错只是显示空白选项，不会报错）。
+  for (const [timing, key] of [
+    ['group', 'groupTimingGroup'], ['turn', 'groupTimingTurn'], ['never', 'groupTimingNever'],
+  ]) {
+    assert.match(card, new RegExp(`\\b${timing}:\\s*'${key}'`),
+      `组级时机 ${timing} 缺少标签键 ${key}`)
+  }
+  for (const [condition, key] of [
+    ['always', 'groupConditionAlways'], ['no-manual-rows', 'groupConditionNoManualRows'],
+  ]) {
+    const quoted = condition.includes('-') ? `'${condition}'` : condition
+    assert.match(card, new RegExp(`${quoted}:\\s*'${key}'`),
+      `组级条件 ${condition} 缺少标签键 ${key}`)
+  }
+  for (const [policy, key] of [
+    ['collapse', 'manualRowPolicyCollapse'], ['preserve', 'manualRowPolicyPreserve'],
+  ]) {
+    assert.match(card, new RegExp(`\\b${policy}:\\s*'${key}'`),
+      `手动行策略 ${policy} 缺少标签键 ${key}`)
+  }
+})
+
+test('三个新下拉的写入口使用字段常量', () => {
+  // 与「每个写入口都用字段常量」同一条理由，但这里点名三个新入口：
+  // 漏掉其中一个时设置页能拨、Host 收不到，控制台依旧干净。
+  const card = read('src/client/settings-card.tsx')
+  for (const [field, value] of [
+    ['GROUP_COLLAPSE_TIMING_FIELD', 'groupCollapseTiming'],
+    ['GROUP_COLLAPSE_CONDITION_FIELD', 'groupCollapseCondition'],
+    ['GROUP_MANUAL_ROW_POLICY_FIELD', 'groupManualRowPolicy'],
+  ]) {
+    assert.match(card, new RegExp(`setAutoExpandSetting\\(\\s*${field}\\s*,`),
+      `写入口必须用 ${field}（字段名 ${value}）`)
+    assert.match(clientSettings, new RegExp(`${field}\\s*=\\s*'${value}'`))
+  }
+})
+
+test('中英文 locale 的键完整且顺序一致', async () => {
+  // 顺序一致不是为了美观：两套文案并排维护，键顺序一乱就很容易在某一侧
+  // 漏加或加错位置，而漏掉的键只会让界面显示空白，不报任何错。
+  const { zh, en } = await import('../src/client/locales.ts')
+  assert.deepEqual(Object.keys(en), Object.keys(zh),
+    'zh 与 en 的键必须同名同序；顺序不一致说明某一侧漏改或插错位置')
+  for (const key of Object.keys(zh)) {
+    assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, `zh.${key} 为空`)
+    assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, `en.${key} 为空`)
+  }
+})
+
+test('三维收起三行的标题、描述与选项文案在两套 locale 中都齐备', async () => {
+  const { zh, en } = await import('../src/client/locales.ts')
+  const keys = [
+    'groupTimingTitle', 'groupTimingDesc',
+    'groupTimingGroup', 'groupTimingTurn', 'groupTimingNever',
+    'groupConditionTitle', 'groupConditionDesc',
+    'groupConditionAlways', 'groupConditionNoManualRows',
+    'manualRowPolicyTitle', 'manualRowPolicyDesc',
+    'manualRowPolicyCollapse', 'manualRowPolicyPreserve',
+    'gatedByNeverTiming', 'gatedByNoManualRows',
+  ]
+  for (const key of keys) {
+    assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, `zh 缺 ${key}`)
+    assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, `en 缺 ${key}`)
+  }
+})
+
+test('两种新锁定原因的文案说明为什么该项无意义', async () => {
+  // 锁定没有解释时，用户只会看到一个拨不动的下拉，读作坏掉的控件。
+  // 文案必须点明「没有收起事件」与「真正收起时必无手动行」。
+  const { zh } = await import('../src/client/locales.ts')
+  assert.match(zh.gatedByNeverTiming, /没有收起事件/,
+    'never 的锁定说明必须点明没有收起事件')
+  assert.match(zh.gatedByNeverTiming, /无意义/)
+  assert.match(zh.gatedByNoManualRows, /(必无手动行|没有手动行)/,
+    'no-manual-rows 的锁定说明必须点明真正收起时没有手动行')
+  assert.match(zh.gatedByNoManualRows, /无意义/)
+})
+
+test('行级 group 时机文案澄清为「所属操作组结束时」', async () => {
+  // 新增组级时机后，旧的「随操作组收起」会被误读成新设置的视觉收起时机。
+  // 枚举值与判据不变，只改文案（设计文档 §7.3）。
+  const { zh, en } = await import('../src/client/locales.ts')
+  assert.equal(zh.timingGroup, '所属操作组结束时')
+  assert.match(en.timingGroup, /process group/i, '英文必须同义，且仍指操作组')
+  assert.match(en.timingGroup, /end/i, '英文必须表达「结束时」')
 })
 
 // ── P9：查看按钮的隐藏范围 ──────────────────────────────────────────────

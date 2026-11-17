@@ -1,5 +1,8 @@
 /**
- * 设置卡片九行的状态推导：三个开关 + 两个收起时机 + 一个隐藏范围 + 高度三行。
+ * 设置卡片十二行的状态推导：四个开关 + 五个下拉 + 高度三行。
+ *
+ * 具体为：操作组（1 开关 + 组级收起三维 3 下拉）、思考（1 开关 + 1 下拉）、
+ * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、高度（1 开关 + 1 数字 + 1 开关）。
  *
  * 单独成模块的理由与 `settings-write.ts` / `scroll-align.ts` 相同：这是有分支的
  * 判定逻辑，必须能被直接断言。设置卡片的 DOM 渲染需要 React 与 slot 运行时，
@@ -16,6 +19,10 @@
  * **被谁锁住**，描述里才好点名那个开关。
  */
 
+import type {
+  GroupCollapseCondition, GroupCollapseTiming,
+} from '../shared/group-collapse.ts'
+
 /** 三个开关的当前值。 */
 export interface SwitchValues {
   readonly groupAutoExpand: boolean
@@ -25,6 +32,20 @@ export interface SwitchValues {
   readonly groupHeightUnlimited: boolean
   /** 高度第三行：历史轮次是否也应用。 */
   readonly groupHeightHistory: boolean
+}
+
+/**
+ * 设置卡片实际消费的值。
+ *
+ * 在开关值之外补上组级收起的前两维：门控只取决于「时机」与「条件」，
+ * 手动行策略没有自己的上层判据（它的锁定完全由前两项决定），因此不需要
+ * 读它的值——少读一个字段就少一处「状态与设置不一致」的可能。
+ */
+export interface SettingsCardValues extends SwitchValues {
+  /** 组级收起时机：`group | turn | never`。 */
+  readonly groupCollapseTiming: GroupCollapseTiming
+  /** 组级收起条件：`always | no-manual-rows`。 */
+  readonly groupCollapseCondition: GroupCollapseCondition
 }
 
 /** 一行开关的渲染状态。 */
@@ -38,16 +59,34 @@ export interface SwitchRowState {
 }
 
 /**
+ * 下拉行的锁定原因。
+ *
+ * - `none`：未锁；
+ * - `workGroup`：由「自动展开操作组」总开关锁（四个既有行，以及组级三维的
+ *   全部三行）；
+ * - `own`：由本层开关锁（思考/工具行自己的自动展开开关）；
+ * - `never`：由组级「收起时机 = 不自动收起」锁——没有收起事件，后继项无意义；
+ * - `no-manual-rows`：由组级「收起条件 = 仅在没有手动展开行时」锁——真正
+ *   收起时必然没有手动行，策略项无意义。
+ *
+ * 后两项**没有改变**前两项的既有含义：组级三行的门控不依赖思考/工具开关。
+ */
+export type SelectGate = 'none' | 'workGroup' | 'own' | 'never' | 'no-manual-rows'
+
+/**
  * 一行下拉的渲染状态。
  *
  * 与 {@link SwitchRowState} 的区别：时机行的「值」是枚举（由调用方直接读设置），
  * 所以只需要表达「锁没锁」和「被谁锁」——后者决定描述里该点名哪个开关。
+ *
+ * **没有值字段是刻意的**：锁定只禁止输入，值始终来自设置本身；状态推导
+ * 不可能把用户的选择改写掉，也就不会出现「看起来生效的假设置」。
  */
 export interface SelectRowState {
   /** 是否拒绝输入并变灰。 */
   readonly locked: boolean
-  /** 锁定原因：`none` 未锁 / `workGroup` 由操作组开关锁 / `own` 由本层开关锁。 */
-  readonly gate: 'none' | 'workGroup' | 'own'
+  /** 锁定原因；决定描述里点名哪个控制者。 */
+  readonly gate: SelectGate
 }
 
 /**
@@ -76,9 +115,24 @@ export interface GatedSwitchRowState {
   readonly gate: 'none'
 }
 
-/** 整张卡片的九行状态。 */
+/** 整张卡片的十二行状态。 */
 export interface SettingsCardState {
   readonly workGroup: SwitchRowState
+  /**
+   * 组级收起时机（操作组分组第 2 行）。只被总开关锁。
+   */
+  readonly groupTiming: SelectRowState
+  /**
+   * 组级收起条件（第 3 行）。总开关关闭或时机为 `never` 时锁。
+   */
+  readonly groupCondition: SelectRowState
+  /**
+   * 实际收起时对手动展开行的处理（第 4 行）。
+   *
+   * 总开关关闭、时机为 `never`、或条件为 `no-manual-rows` 时锁——三个原因
+   * 按「从上层到下层」优先级上报，描述里点名最近的那一层。
+   */
+  readonly manualRowPolicy: SelectRowState
   readonly reasoning: SwitchRowState
   readonly reasoningTiming: SelectRowState
   readonly tool: SwitchRowState
@@ -123,21 +177,26 @@ export interface SettingsCardState {
 }
 
 /**
- * 推导九行的渲染状态。
+ * 推导十二行的渲染状态。
  *
- * 四条规则：
+ * 六条规则：
  *
  *  1. **操作组开关永不被锁**。它是这组设置里唯一能独立决策的一层；
  *  2. **操作组关闭 → 思考/工具开关被锁**。它们确实不会生效；
  *  3. **开关关闭 → 该层的时机行被锁**，且锁定原因记为 `own`；操作组关闭时
  *     记为 `workGroup`（优先），这样描述里点名的是最近的那一层的控制者；
- *  4. **锁住时保留 `checked` 原值，不强制 `false`**。这样重新打开上层后，
- *     用户之前的选择原样回来（DPG 的 `injectDoc` 行是同样的处理）。
+ *  4. **组级三维逐级门控**：总开关关闭 → 三行全锁（`workGroup`）；时机为
+ *     `never` → 条件与策略锁（`never`）；条件为 `no-manual-rows` → 仅策略锁
+ *     （`no-manual-rows`）。原因按上层优先上报，见 §7.2；
+ *  5. **组级三维不读取思考/工具开关**：即使某类行的自动展开关闭，用户仍可能
+ *     手动打开它，条件与策略依然有意义；
+ *  6. **锁住时保留原值，不强制改写**。开关行的 `checked` 原样透出；下拉行
+ *     根本不带值（渲染层直接读设置），所以锁定无从抹掉用户的选择。
  *
- * @param values - 当前设置。
- * @returns 九行各自的渲染状态。
+ * @param values - 当前设置（开关 + 组级收起前两维）。
+ * @returns 十二行各自的渲染状态。
  */
-export function deriveSettingsCardState(values: SwitchValues): SettingsCardState {
+export function deriveSettingsCardState(values: SettingsCardValues): SettingsCardState {
   // 开关行的锁定条件：都渲染在 group body 内部，操作组不开就无从生效。
   const innerLocked = !values.groupAutoExpand
   /**
@@ -152,8 +211,31 @@ export function deriveSettingsCardState(values: SwitchValues): SettingsCardState
   }
   const reasoningGate = timingGate(values.reasoningAutoExpand)
   const toolGate = timingGate(values.toolAutoExpand)
+  /**
+   * 组级三维的第一道门：总开关。三行都渲染在操作组分组里，总开关关闭时
+   * 整组设置都不生效。
+   */
+  const groupGate: SelectGate = values.groupAutoExpand ? 'none' : 'workGroup'
+  /**
+   * 第二道门：时机为 `never` 时没有收起事件，条件无可判断。
+   * 上层原因（`workGroup`）优先，与时机行的既有规则一致。
+   */
+  const conditionGate: SelectGate = groupGate !== 'none'
+    ? 'workGroup'
+    : values.groupCollapseTiming === 'never' ? 'never' : 'none'
+  /**
+   * 第三道门：条件为 `no-manual-rows` 时，真正收起必然没有手动行，
+   * 策略项无意义。直接继承上一道门，天然保证「上层原因优先」。
+   */
+  const policyGate: SelectGate = conditionGate !== 'none'
+    ? conditionGate
+    : values.groupCollapseCondition === 'no-manual-rows' ? 'no-manual-rows' : 'none'
   return {
     workGroup: { checked: values.groupAutoExpand, locked: false, gatedText: false },
+    // 组级三维：逐级门控，只推导锁状态，不碰设置值。
+    groupTiming: { locked: groupGate !== 'none', gate: groupGate },
+    groupCondition: { locked: conditionGate !== 'none', gate: conditionGate },
+    manualRowPolicy: { locked: policyGate !== 'none', gate: policyGate },
     reasoning: {
       checked: values.reasoningAutoExpand,
       locked: innerLocked,

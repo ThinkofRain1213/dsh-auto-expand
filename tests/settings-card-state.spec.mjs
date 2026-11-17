@@ -13,20 +13,27 @@ import { test } from 'node:test'
 import { deriveSettingsCardState } from '../src/client/settings-card-state.ts'
 
 /**
- * 构造一组开关值。
+ * 构造一组设置值。
  *
  * 前三个是位置参数（既有 18 个用例都这么用）；高度两项用可选的第四参数给出，
- * 默认关闭，因此既有用例无需改动。
+ * 默认关闭；三维收起用可选的第五参数给出，默认 `group + always`
+ * ——与用户指定的默认组合一致，因此既有用例无需改动。
  * @param {boolean} groupAutoExpand - 大段开关。
  * @param {boolean} reasoningAutoExpand - 思考行开关。
  * @param {boolean} toolAutoExpand - 工具行开关；默认与思考行同开。
  * @param {object} [height] - 高度两项；省略时为 `{ unlimited: false, history: false }`。
- * @returns {object} 五个开关的值。
+ * @param {object} [groupCollapse] - 收起时机与条件；省略时为
+ *   `{ timing: 'group', condition: 'always' }`。手动行策略无值可读——门控只
+ *   取决于前两项，行内值由渲染层直接读设置。
+ * @returns {object} 七个设置值（不含手动行策略）。
  */
 function values(groupAutoExpand, reasoningAutoExpand, toolAutoExpand = true,
-  height = { unlimited: false, history: false }) {
+  height = { unlimited: false, history: false },
+  groupCollapse = { timing: 'group', condition: 'always' }) {
   return {
     groupAutoExpand,
+    groupCollapseTiming: groupCollapse.timing,
+    groupCollapseCondition: groupCollapse.condition,
     reasoningAutoExpand,
     toolAutoExpand,
     groupHeightUnlimited: height.unlimited,
@@ -261,4 +268,108 @@ test('高度历史开关的 checked 来自状态推导，不是直接读设置',
   const on = deriveSettingsCardState(values(true, true, true, { unlimited: false, history: true }))
   assert.equal(on.heightHistory.checked, true,
     '若渲染层直接从 settings 取值，这个字段就成了悬空数据源')
+})
+
+// ── 操作组三维收起：时机 → 条件 → 手动行处理，逐级门控 ──────────────────
+//
+// 锁定规则（设计文档 §7.2）：
+//  - 总开关关闭 → 三行全锁，原因 `workGroup`；
+//  - 时机为 `never` → 条件与策略锁，原因 `never`；
+//  - 条件为 `no-manual-rows` → 仅策略锁，原因 `no-manual-rows`。
+//
+// 锁定只表达「拒绝输入」，不改写设置值：`SelectRowState` 里没有值字段，
+// 渲染层直接读设置，因此值不可能被状态推导抹掉。
+
+test('三维收起默认组合：三行均未锁', () => {
+  const state = deriveSettingsCardState(values(true, true, true))
+  assert.deepEqual(state.groupTiming, { locked: false, gate: 'none' })
+  assert.deepEqual(state.groupCondition, { locked: false, gate: 'none' })
+  assert.deepEqual(state.manualRowPolicy, { locked: false, gate: 'none' })
+})
+
+test('总开关关闭：三个新行全锁，且不碰设置值', () => {
+  const input = values(false, true, true,
+    { unlimited: true, history: true },
+    { timing: 'turn', condition: 'no-manual-rows' })
+  const before = JSON.stringify(input)
+  const state = deriveSettingsCardState(input)
+  for (const [name, row] of [
+    ['groupTiming', state.groupTiming],
+    ['groupCondition', state.groupCondition],
+    ['manualRowPolicy', state.manualRowPolicy],
+  ]) {
+    assert.equal(row.locked, true, `总开关关闭时 ${name} 必须锁定`)
+    assert.equal(row.gate, 'workGroup', `${name} 的锁定原因上报操作组开关（更上层）`)
+    assert.equal('value' in row, false,
+      `${name} 不能携带值：锁定只禁止输入，不得把设置改写成别的值`)
+  }
+  assert.equal(JSON.stringify(input), before, '状态推导不得修改入参')
+})
+
+test('时机为 never：条件与策略因 never 锁定，时机本身可操作', () => {
+  const state = deriveSettingsCardState(values(true, true, true,
+    { unlimited: false, history: false }, { timing: 'never', condition: 'always' }))
+  assert.deepEqual(state.groupTiming, { locked: false, gate: 'none' })
+  assert.deepEqual(state.groupCondition, { locked: true, gate: 'never' })
+  assert.deepEqual(state.manualRowPolicy, { locked: true, gate: 'never' },
+    '没有收起事件，策略同样无意义')
+})
+
+test('时机为 never 且条件为 no-manual-rows：策略仍报 never（更上层原因）', () => {
+  const state = deriveSettingsCardState(values(true, true, true,
+    { unlimited: false, history: false }, { timing: 'never', condition: 'no-manual-rows' }))
+  assert.equal(state.groupCondition.gate, 'never')
+  assert.equal(state.manualRowPolicy.gate, 'never',
+    '描述里应点名最上层的原因：没有收起事件时，条件本身也已失效')
+})
+
+test('条件为 no-manual-rows：仅策略锁定，时机与条件均可操作', () => {
+  const state = deriveSettingsCardState(values(true, true, true,
+    { unlimited: false, history: false }, { timing: 'group', condition: 'no-manual-rows' }))
+  assert.deepEqual(state.groupTiming, { locked: false, gate: 'none' })
+  assert.deepEqual(state.groupCondition, { locked: false, gate: 'none' })
+  assert.deepEqual(state.manualRowPolicy, { locked: true, gate: 'no-manual-rows' },
+    '真正收起时必无手动行，第三项无意义')
+})
+
+test('时机为 turn：三门均未锁（turn 与 group 同样产生收起事件）', () => {
+  const state = deriveSettingsCardState(values(true, true, true,
+    { unlimited: false, history: false }, { timing: 'turn', condition: 'always' }))
+  assert.deepEqual(state.groupTiming, { locked: false, gate: 'none' })
+  assert.deepEqual(state.groupCondition, { locked: false, gate: 'none' })
+  assert.deepEqual(state.manualRowPolicy, { locked: false, gate: 'none' })
+})
+
+test('三维门控的全组合矩阵（总开关 × 时机 × 条件）', () => {
+  for (const group of [true, false]) {
+    for (const timing of ['group', 'turn', 'never']) {
+      for (const condition of ['always', 'no-manual-rows']) {
+        const state = deriveSettingsCardState(values(group, true, true,
+          { unlimited: false, history: false }, { timing, condition }))
+        const timingGate = group ? 'none' : 'workGroup'
+        const conditionGate = !group ? 'workGroup' : timing === 'never' ? 'never' : 'none'
+        const policyGate = !group ? 'workGroup'
+          : timing === 'never' ? 'never'
+            : condition === 'no-manual-rows' ? 'no-manual-rows'
+              : 'none'
+        const label = `group=${group} timing=${timing} condition=${condition}`
+        assert.equal(state.groupTiming.gate, timingGate, `${label}：时机行原因错误`)
+        assert.equal(state.groupCondition.gate, conditionGate, `${label}：条件行原因错误`)
+        assert.equal(state.manualRowPolicy.gate, policyGate, `${label}：策略行原因错误`)
+        assert.equal(state.groupTiming.locked, timingGate !== 'none')
+        assert.equal(state.groupCondition.locked, conditionGate !== 'none')
+        assert.equal(state.manualRowPolicy.locked, policyGate !== 'none')
+      }
+    }
+  }
+})
+
+test('三维门控不依赖思考/工具开关：两类行关闭时新行仍可操作', () => {
+  // 设计文档 §7.2 末条：即使某类行自动展开关闭，用户仍可能手动打开它，
+  // 因此收起条件与策略依然有意义，不能被那两个开关锁住。
+  const state = deriveSettingsCardState(values(true, false, false,
+    { unlimited: false, history: false }, { timing: 'group', condition: 'no-manual-rows' }))
+  assert.equal(state.groupTiming.locked, false)
+  assert.equal(state.groupCondition.locked, false)
+  assert.equal(state.manualRowPolicy.gate, 'no-manual-rows')
 })

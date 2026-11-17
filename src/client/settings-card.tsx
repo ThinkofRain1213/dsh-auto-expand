@@ -9,33 +9,41 @@
  * 样式严格遵循 DPG 的设置页规范（`spec/SETTINGS-SPEC.md`）：
  *  - `.stack` 包装器是必需的：官方 `detailSection` 容器给子元素 12px gap，
  *    若本卡片返回 Fragment，所有块会被塞进那个间隔；
- *  - **九行，没有分组标题**（页面顶部已有插件名与描述）；
+ *  - **十二行，没有分组标题**（页面顶部已有插件名与描述）；
  *  - 字体两级：`.title` 13/500、`.desc` 12/400；
  *  - 行内边距 16px 0，标题↔描述 6px；
  *  - 开关用官方 `Switch`，下拉用官方 `Menu` + 自定义 anchor。
  *
- * ## 九行按四组排列
+ * ## 十二行按四组排列
  *
  * ```
- * 1 Switch  自动展开操作组
- * 2 Switch  自动展开思考过程
- * 3 下拉    思考收起时机
- * 4 Switch  自动展开工具结果
- * 5 下拉    工具收起时机
- * 6 下拉    隐藏查看按钮
- * 7 Switch  自定义展开高度
- * 8 数字    展开高度
- * 9 Switch  历史轮次也应用
+ *  1 Switch  自动展开操作组
+ *  2 下拉    操作组收起时机
+ *  3 下拉    操作组收起条件
+ *  4 下拉    实际收起时，手动展开行
+ *  5 Switch  自动展开思考过程
+ *  6 下拉    思考收起时机
+ *  7 Switch  自动展开工具结果
+ *  8 下拉    工具收起时机
+ *  9 下拉    隐藏查看按钮
+ * 10 Switch  不限制高度
+ * 11 数字    展开高度
+ * 12 Switch  历史轮次也应用
  * ```
  *
  * 同一对象的开关与时机**相邻**，读起来就是「这一层开不开、什么时候收」。
+ * 操作组这一组再按「开关 → 何时收 → 什么条件下收 → 收起时怎么处理手动行」
+ * 排序，与门控的层级一致，读起来是一条决策链。
  *
- * ## 门控有两层
+ * ## 门控逐级下推
  *
  * 1. 思考/工具都渲染在 group body **内部**，操作组折叠时不可见 →
- *    操作组开关关闭时，第 2~5 行全部变灰；
+ *    操作组开关关闭时，第 5~9 行全部变灰；
  * 2. 没有自动展开就没有「什么时候收起」→ 某层开关关闭时，它自己的时机行
- *    也变灰，并在描述里点名控制者。
+ *    也变灰，并在描述里点名控制者；
+ * 3. 组级三维逐级门控（设计文档 §7.2）：总开关关闭 → 第 2~4 行全锁；
+ *    时机为「不自动收起」→ 条件与手动行处理锁；条件为「仅在没有手动展开
+ *    行时」→ 手动行处理锁。锁定只禁止输入，行内始终显示设置里的原值。
  *
  * 不把依赖关系显示出来，UI 就在撒谎——用户会反复拨弄一个毫无反应的控件。
  */
@@ -48,6 +56,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type {} from './contract/slot-declarations.ts'
 import {
   GROUP_AUTO_EXPAND_FIELD,
+  GROUP_COLLAPSE_CONDITION_FIELD, GROUP_COLLAPSE_TIMING_FIELD, GROUP_MANUAL_ROW_POLICY_FIELD,
   GROUP_HEIGHT_UNLIMITED_FIELD, GROUP_HEIGHT_HISTORY_FIELD, GROUP_HEIGHT_PERCENT_FIELD,
   INSPECT_BUTTON_HIDE_SCOPE_FIELD,
   REASONING_AUTO_EXPAND_FIELD, REASONING_COLLAPSE_TIMING_FIELD,
@@ -58,6 +67,10 @@ import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
 import { deriveSettingsCardState, type SelectRowState } from './settings-card-state.ts'
 import { COLLAPSE_TIMINGS, type CollapseTiming } from './collapse-timing.ts'
 import { INSPECT_BUTTON_HIDE_SCOPES, type InspectButtonHideScope } from './inspect-button-scope.ts'
+import {
+  GROUP_COLLAPSE_CONDITIONS, GROUP_COLLAPSE_TIMINGS, GROUP_MANUAL_ROW_POLICIES,
+  type GroupCollapseCondition, type GroupCollapseTiming, type GroupManualRowPolicy,
+} from '../shared/group-collapse.ts'
 import type { SettingsKey } from './locales.ts'
 import css from './settings-card.module.css'
 
@@ -79,6 +92,25 @@ const SCOPE_LABEL_KEYS: Record<InspectButtonHideScope, SettingsKey> = {
   off: 'inspectScopeOff',
   current: 'inspectScopeCurrent',
   all: 'inspectScopeAll',
+}
+
+/** 组级收起时机的文案键（顺序由 `GROUP_COLLAPSE_TIMINGS` 决定）。 */
+const GROUP_TIMING_LABEL_KEYS: Record<GroupCollapseTiming, SettingsKey> = {
+  group: 'groupTimingGroup',
+  turn: 'groupTimingTurn',
+  never: 'groupTimingNever',
+}
+
+/** 组级收起条件的文案键（顺序由 `GROUP_COLLAPSE_CONDITIONS` 决定）。 */
+const GROUP_CONDITION_LABEL_KEYS: Record<GroupCollapseCondition, SettingsKey> = {
+  always: 'groupConditionAlways',
+  'no-manual-rows': 'groupConditionNoManualRows',
+}
+
+/** 实际收起时手动行处理的文案键（顺序由 `GROUP_MANUAL_ROW_POLICIES` 决定）。 */
+const MANUAL_ROW_POLICY_LABEL_KEYS: Record<GroupManualRowPolicy, SettingsKey> = {
+  collapse: 'manualRowPolicyCollapse',
+  preserve: 'manualRowPolicyPreserve',
 }
 
 /**
@@ -406,7 +438,7 @@ function Section({ id, title, divider, children }: {
 }
 
 /**
- * 渲染四个分组、九个设置项。
+ * 渲染四个分组、十二个设置项。
  *
  * 没有卡片级标题：插件详情页顶部已经写着插件名和描述。
  *
@@ -420,19 +452,27 @@ export function SettingsCard({ t }: SettingsCardProps) {
   const state = deriveSettingsCardState(settings)
   /** 分组标题的 `id` 前缀，用于 `aria-labelledby` 与 `<h3>` 的配对。 */
   const sectionId = useId()
-  // 操作组关闭时，后四行共用这条说明。
+  // 被总开关锁住的行（思考/工具/组级三维）共用这条说明。
   const gatedByWorkGroup = t('gatedByWorkGroup' as SettingsKey)
+  /**
+   * 不区分本层开关的锁定说明：操作组总开关、组级时机、组级条件三类原因。
+   * @param gate - 锁定原因。
+   * @returns 描述文本；未锁时为空串（调用方会回退到常规描述）。
+   */
+  const lockText = (gate: SelectRowState['gate']): string => {
+    if (gate === 'workGroup') return gatedByWorkGroup
+    if (gate === 'never') return t('gatedByNeverTiming' as SettingsKey)
+    if (gate === 'no-manual-rows') return t('gatedByNoManualRows' as SettingsKey)
+    return ''
+  }
   /**
    * 时机行被锁时的描述：点名最近的那一层控制者。
    * @param gate - 锁定原因。
-   * @param ownKey - 本层开关的说明文案键。
+   * @param ownKey - 本层开关的说明文案键（只有 `own` 用得上）。
    * @returns 描述文本。
    */
-  const timingText = (gate: SelectRowState['gate'], ownKey: SettingsKey): string => {
-    if (gate === 'workGroup') return gatedByWorkGroup
-    if (gate === 'own') return t(ownKey)
-    return ''
-  }
+  const timingText = (gate: SelectRowState['gate'], ownKey: SettingsKey): string =>
+    gate === 'own' ? t(ownKey) : lockText(gate)
   // 两个下拉的选项**相同**：思考与工具都由操作组提供同样的两个坐标
   // （step 批次 / anchorSeq 操作），四个时机对两边都真实成立。
   /** 时机选项；顺序即 `COLLAPSE_TIMINGS`。两个下拉共用。 */
@@ -443,6 +483,19 @@ export function SettingsCard({ t }: SettingsCardProps) {
   const scopeOptions = INSPECT_BUTTON_HIDE_SCOPES.map(id => ({
     id, label: t(SCOPE_LABEL_KEYS[id]),
   }))
+  // 组级三维：选项顺序完全由共享常量决定，与 Host 存的枚举值同一来源。
+  /** 组级收起时机选项；顺序即 `GROUP_COLLAPSE_TIMINGS`。 */
+  const groupTimingOptions = GROUP_COLLAPSE_TIMINGS.map(id => ({
+    id, label: t(GROUP_TIMING_LABEL_KEYS[id]),
+  }))
+  /** 组级收起条件选项；顺序即 `GROUP_COLLAPSE_CONDITIONS`。 */
+  const groupConditionOptions = GROUP_COLLAPSE_CONDITIONS.map(id => ({
+    id, label: t(GROUP_CONDITION_LABEL_KEYS[id]),
+  }))
+  /** 手动行处理选项；顺序即 `GROUP_MANUAL_ROW_POLICIES`。 */
+  const manualRowPolicyOptions = GROUP_MANUAL_ROW_POLICIES.map(id => ({
+    id, label: t(MANUAL_ROW_POLICY_LABEL_KEYS[id]),
+  }))
   return (
     <div className={css.stack}>
       <Section id={`${sectionId}-workgroup`} title={t('groupWorkGroup' as SettingsKey)} divider={false}>
@@ -452,6 +505,45 @@ export function SettingsCard({ t }: SettingsCardProps) {
           checked={state.workGroup.checked}
           onChange={next => { void setAutoExpandSetting(GROUP_AUTO_EXPAND_FIELD, next) }}
           {...state.workGroup.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
+        />
+        {/* 组级三维：总开关之后按「时机 → 条件 → 手动行处理」排列，
+            与门控层级一致（设计文档 §7.1）。三行都只读设置值、不缓存副本，
+            因此锁定时显示的一定是用户的真实选择。 */}
+        <SelectRow
+          title={t('groupTimingTitle' as SettingsKey)}
+          description={state.groupTiming.gate === 'none'
+            ? t('groupTimingDesc' as SettingsKey)
+            : lockText(state.groupTiming.gate)}
+          value={settings.groupCollapseTiming}
+          options={groupTimingOptions}
+          onChange={next => { void setAutoExpandSetting(GROUP_COLLAPSE_TIMING_FIELD, next) }}
+          {...state.groupTiming.locked
+            ? { locked: { hint: lockText(state.groupTiming.gate) } }
+            : {}}
+        />
+        <SelectRow
+          title={t('groupConditionTitle' as SettingsKey)}
+          description={state.groupCondition.gate === 'none'
+            ? t('groupConditionDesc' as SettingsKey)
+            : lockText(state.groupCondition.gate)}
+          value={settings.groupCollapseCondition}
+          options={groupConditionOptions}
+          onChange={next => { void setAutoExpandSetting(GROUP_COLLAPSE_CONDITION_FIELD, next) }}
+          {...state.groupCondition.locked
+            ? { locked: { hint: lockText(state.groupCondition.gate) } }
+            : {}}
+        />
+        <SelectRow
+          title={t('manualRowPolicyTitle' as SettingsKey)}
+          description={state.manualRowPolicy.gate === 'none'
+            ? t('manualRowPolicyDesc' as SettingsKey)
+            : lockText(state.manualRowPolicy.gate)}
+          value={settings.groupManualRowPolicy}
+          options={manualRowPolicyOptions}
+          onChange={next => { void setAutoExpandSetting(GROUP_MANUAL_ROW_POLICY_FIELD, next) }}
+          {...state.manualRowPolicy.locked
+            ? { locked: { hint: lockText(state.manualRowPolicy.gate) } }
+            : {}}
         />
       </Section>
 

@@ -4,7 +4,7 @@
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
  *
  * 修改点（一处）：
- *   - `useDisclosure()` → `useAutoDisclosure(autoOpenFor(...))`（可配置的收起时机）。
+ *   - `useDisclosure()` → `useRegisteredAutoDisclosure(autoOpenFor(...))`（收起时机与手动行登记）。
  *
  * 收起时机这一层是 2026-10-23 的修订：此前思考行只有「流式中 && 组展开」这一
  * 条硬编码规则（等价于时机 1「本条完成时」），现在与工具行**共用同一套四个
@@ -22,7 +22,7 @@ import { memo, useContext, useMemo } from 'react'
 import { DisclosureRow, IconThinkOutlineRegular, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ChatViewSlotProps, UsePresentation } from '../contract/slots.ts'
-import { useAutoDisclosure } from '../auto-disclosure.ts'
+import { useRegisteredAutoDisclosure } from '../manual-row-registry.ts'
 import { useAutoExpandSettings } from '../settings.ts'
 import { autoOpenFor, isLatestAnchor, isLatestStep } from '../collapse-timing.ts'
 import { GroupOpenContext } from '../group-open-context.ts'
@@ -124,7 +124,7 @@ export const AutoReasoningRow = memo(function AutoReasoningRow({
   //
   // 思考所属的 assistant-step 节点一出现就在流式产出内容，恒视为「已开始」；
   // 而工具节点要走出 `preparing` 才算。两者因此共用同一段判据，只是信号取法不同。
-  const { open: expanded, toggle } = useAutoDisclosure(autoOpenFor({
+  const { open: expanded, toggle } = useRegisteredAutoDisclosure(autoOpenFor({
     timing: settings.reasoningCollapseTiming,
     done: !running,
     isLatestBatch: isLatestStep(step, group.latestStep),

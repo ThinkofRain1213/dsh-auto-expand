@@ -1,0 +1,76 @@
+/**
+ * 组内手动展开行登记源，以及思考行和工具行共用的登记 disclosure。
+ *
+ * 只有 `open && !following` 是手动展开行。登记更新在 layout effect 中进行，
+ * 卸载注销放在另一个 effect 的 cleanup 中，避免状态更新先删后加造成瞬时归零。
+ */
+import { useContext, useEffect, useId, useLayoutEffect } from 'react'
+import { useAutoDisclosure, type AutoDisclosure } from './auto-disclosure.ts'
+import { GroupOpenContext, type RegisterGroupRow } from './group-open-context.ts'
+
+/** 可订阅的手动展开行数量源。 */
+export interface ManualRowRegistry {
+  /** 订阅数量变化；返回取消订阅函数。 */
+  subscribe(listener: () => void): () => void
+  /** 当前手动展开行数量；数值在未变化时保持稳定。 */
+  getSnapshot(): number
+  /** 更新或注销一行。 */
+  registerRow: RegisterGroupRow
+}
+
+/** 创建一份按组隔离的手动展开行登记源。 */
+export function createManualRowRegistry(): ManualRowRegistry {
+  const rows = new Map<string, { readonly open: boolean; readonly following: boolean }>()
+  const listeners = new Set<() => void>()
+  let manualOpenCount = 0
+
+  const refresh = () => {
+    let next = 0
+    for (const state of rows.values()) {
+      if (state.open && !state.following) next += 1
+    }
+    if (next === manualOpenCount) return
+    manualOpenCount = next
+    for (const listener of [...listeners]) listener()
+  }
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    getSnapshot() {
+      return manualOpenCount
+    },
+    registerRow(id, state) {
+      if (state === null) rows.delete(id)
+      else rows.set(id, state)
+      refresh()
+    },
+  }
+}
+
+/**
+ * 使用当前组的 reset 代次，并在 committed render 后登记本行的手动意图。
+ *
+ * @param autoOpen - 行级原有自动判据的结果。
+ * @returns 与原 disclosure 相同的展开状态和手动操作。
+ */
+export function useRegisteredAutoDisclosure(autoOpen: boolean): AutoDisclosure {
+  const { registerRow, rowResetVersion } = useContext(GroupOpenContext)
+  const disclosure = useAutoDisclosure(autoOpen, rowResetVersion)
+  const id = useId()
+  const { open, following } = disclosure
+
+  // 更新只写当前状态，不以 null 作为 effect cleanup；数量不变时登记源不会通知。
+  useLayoutEffect(() => {
+    registerRow?.(id, { open, following })
+  }, [id, open, following, registerRow])
+
+  // 注销是独立的生命周期语义，不能混入上方更新 effect 的 cleanup。
+  useEffect(() => () => {
+    registerRow?.(id, null)
+  }, [id, registerRow])
+
+  return disclosure
+}

@@ -1,17 +1,16 @@
 /**
- * 自动状态 + 一次性手动覆盖的 disclosure。
+ * 自动状态 + 手动覆盖的 disclosure。
  *
- * 为什么不用官方 `use-disclosure.ts`：官方语义是"重置版本变化时整体重置"，
- * 而本插件需要的是"自动状态变化时丢弃手动覆盖、之后由手动接管"。两者在
- * "折叠只触发一次"这一点上不同。
+ * 自动判据只影响仍跟随自动的行；用户一旦手动操作，其 override 会跨自动翻转保留。
+ * 只有 resetVersion 变化代表的一次性 reset 才能清除 override。
  *
- * 为什么用派生态而非 useEffect：`useEffect` 会在自动转换后先渲染一帧旧状态，
+ * 为什么用派生态而非 useEffect：`useEffect` 会在 reset 后先渲染一帧旧状态，
  * 视觉上是一次闪烁。渲染期 setState 会让 React 立即重跑本组件，不产生额外帧。
  * 这与 `ui-renderer` 的 `useMaybeIncarnation`（scoped-slots.tsx:737-765）同源。
  */
 import { useCallback, useState } from 'react'
 
-/** 自动状态 + 一次性手动覆盖的 disclosure。 */
+/** 自动状态 + 手动覆盖的 disclosure。 */
 export interface AutoDisclosure {
   /** 当前是否展开。 */
   readonly open: boolean
@@ -29,25 +28,22 @@ export interface AutoDisclosure {
 }
 
 /**
- * 跟随自动状态的 disclosure，允许用户覆盖一次。
- *
- * `autoOpen` 一旦变化，手动覆盖立即丢弃，渲染回到新的 `autoOpen`。
- * 这条规则实现"折叠只触发一次"：group 从"未关闭"变"已关闭"时自动折叠，
- * 此后 `autoOpen` 恒为 false，用户手动展开即永久保持。
+ * 跟随自动状态的 disclosure，允许用户覆盖，并仅在 reset 代次变化时清除覆盖。
  *
  * @param autoOpen - 当前"应当处于"的自动状态。
+ * @param resetVersion - 一次性 reset 代次；只有值变化才清除手动 override。
  * @returns 当前展开状态、是否仍跟随自动，以及用户操作。
  */
-export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
-  // 已观察到的 autoOpen。与当前值不同说明发生了自动转换。
-  const [seen, setSeen] = useState(autoOpen)
+export function useAutoDisclosure(autoOpen: boolean, resetVersion = 0): AutoDisclosure {
+  // 已观察到的 reset 代次。autoOpen 不在这里：它不能清除用户手动意图。
+  const [seenResetVersion, setSeenResetVersion] = useState(resetVersion)
   // 用户覆盖。undefined 表示跟随自动。
   const [override, setOverride] = useState<boolean | undefined>(undefined)
 
-  // 派生态：渲染期检测变化并同步。React 的 setState-during-render 会立即
-  // 重跑本组件，不产生额外的可见帧。
-  if (autoOpen !== seen) {
-    setSeen(autoOpen)
+  // 派生态：渲染期检测 reset 并同步。React 的 setState-during-render 会立即
+  // 重跑本组件，不产生额外的可见帧；同一代次重复渲染不会再次清除。
+  if (resetVersion !== seenResetVersion) {
+    setSeenResetVersion(resetVersion)
     setOverride(undefined)
   }
 

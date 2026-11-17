@@ -38,7 +38,7 @@
  */
 import { useContext } from 'react'
 import type { UseDisclosure } from '../contract/slots.ts'
-import { useAutoDisclosure } from '../auto-disclosure.ts'
+import { useRegisteredAutoDisclosure } from '../manual-row-registry.ts'
 import { useAutoExpandSettings } from '../settings.ts'
 import { GroupOpenContext } from '../group-open-context.ts'
 import { toolRowAutoOpen } from './tool-auto-open.ts'
@@ -57,7 +57,7 @@ export function useAutoToolDisclosure(): ReturnType<UseDisclosure> {
   const row = useContext(ToolRowContext)
   // 判据抽在 `toolRowAutoOpen` 里：包裹层（决定「查看」按钮是否隐藏）
   // 调用的也是同一个函数，两处不可能算出不同结论。
-  const { open, setOpen, toggle } = useAutoDisclosure(toolRowAutoOpen({
+  const { open, setOpen, toggle } = useRegisteredAutoDisclosure(toolRowAutoOpen({
     timing: settings.toolCollapseTiming,
     done: row.done,
     started: row.started,

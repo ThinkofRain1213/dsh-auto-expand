@@ -237,7 +237,7 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     return latest
   })
   const groupOpenState = useMemo<GroupOpenState>(
-    () => ({ open, auto: autoOpen, latestStep, latestStartedAnchorSeq }),
+    () => ({ open, auto: autoOpen, latestStep, latestStartedAnchorSeq, rowResetVersion: 0 }),
     [open, autoOpen, latestStep, latestStartedAnchorSeq],
   )
   const firstKey = members?.[0]?.key ?? ''

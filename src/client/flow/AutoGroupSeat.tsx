@@ -3,9 +3,9 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.2，commit ddac96760b
  *
- * 修改点（五处，其余逐字保留）：
- *   1. 本地 `useDisclosure()` → `useAutoDisclosure(!closed)`：body 默认展开，
- *      group 关闭时自动折叠一次（这是本插件的核心行为）。
+ * 修改点（六处，其余逐字保留）：
+ *   1. 本地 `useDisclosure()` → `useAutoDisclosure(controller.autoOpen, groupResetVersion)`：
+ *      body 跟随三维判据自动展开/收起，并保留手动覆盖语义。
  *   2. 新增自动展开时的滚动定位：官方 `toggle` 里有 `initialize(...)`，
  *      但自动展开不经过它，必须在同一帧显式补上（`initialize` + `realign`）。
  *   3. 新增 `GroupOpenContext.Provider`：把 body 展开状态下发给内层行（P3 思考块 / P7 工具行）。
@@ -13,6 +13,8 @@
  *   5. body 增加内联 `style`（自定义高度）：由 `groupHeight()` 算出 `max-height`
  *      （留空时另加 `overflow-y: visible`）。`capped` 判据本身不动——它仍决定
  *      class 与渐隐效果，判据函数只是消费它的结果。
+ *   6. body 接入三维收起 controller，并通过 context 下发独立 registry 与 reset 代次；
+ *      行级 `auto` 仍使用旧的自动展开窗口公式。
  *
  * 保留不动（关键）：
  *   - `capped` 计算 → 400px 高度上限（官方逐字保留，见 spec/MOTION-PLAN.md 6.4）
@@ -40,6 +42,7 @@ import { GroupOpenContext, type GroupOpenState } from '../group-open-context.ts'
 import { AutoNodeSeat } from './AutoNodeSeat.tsx'
 import { chatRenderKey, hiddenOrCollapsing, processTitle } from './flow-utils.ts'
 import { useProcessScroll } from './use-process-scroll.ts'
+import { useGroupCollapseController } from './use-group-collapse.ts'
 import { shouldAlignBody, type ScrollAlignState } from './scroll-align.ts'
 import css from './AutoGroupSeat.module.css'
 
@@ -182,7 +185,7 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
 /**
  * 渲染一个 process group：本地自动展开策略 + 现有的外层 Turn 可见性。
  *
- * 与官方唯一的语义差异：body 的初始展开状态由 `!closed` 决定，而非恒为折叠。
+ * body 的自动展开与一次性 reset 由三维判据编排，而非官方恒为折叠。
  */
 export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGroup, useGroupHeaderAction, ...props }: AutoGroupSeatProps) {
   const members = useChatGroup(groupKey, group => group?.members)
@@ -191,13 +194,24 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   const foldCompleted = props.usePresentation(policy => policy.foldCompletedTurns)
   // 设置开关：关闭时该层回到官方行为（恒折叠），与顶部整轮折叠互不影响。
   const settings = useAutoExpandSettings()
+  const firstKey = members?.[0]?.key ?? ''
+  const presentation = props.useChatNodeProcess(firstKey)
+  const controller = useGroupCollapseController({
+    timing: settings.groupCollapseTiming,
+    condition: settings.groupCollapseCondition,
+    manualRowPolicy: settings.groupManualRowPolicy,
+    groupAutoExpand: settings.groupAutoExpand,
+    groupClosed: closed === true,
+    turnClosed: presentation?.turnClosed === true,
+  })
   // ── 改动 1：自动展开策略 ────────────────────────────────────────────────
-  // 官方为 `useDisclosure()`（恒从折叠开始）。这里改为跟随 group 的关闭状态：
-  // 未关闭 → 展开；关闭时 autoOpen 变 false → 丢弃手动覆盖 → 折叠一次。
-  //
-  // 开关关闭时 autoOpen 恒为 false，等价于官方的"始终折叠"。
-  const autoOpen = settings.groupAutoExpand && !(closed === true)
-  const { open, setOpen, toggle: toggleDisclosure, following: followsAuto } = useAutoDisclosure(autoOpen)
+  // 组 body 由三维判据与一次性 reset 编排；下发给行的 auto 仍沿用旧窗口公式，
+  // 组 body 的视觉收起时机不得改变行级四种时机。
+  const autoOpen = settings.groupAutoExpand && closed !== true
+  const { open, setOpen, toggle: toggleDisclosure, following: followsAuto } = useAutoDisclosure(
+    controller.autoOpen,
+    controller.groupResetVersion,
+  )
 
   // 下发给内层行的状态：
   //  - `open` 供「是否跟随本组的折叠」（P3 思考块用）；
@@ -237,13 +251,19 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     return latest
   })
   const groupOpenState = useMemo<GroupOpenState>(
-    () => ({ open, auto: autoOpen, latestStep, latestStartedAnchorSeq, rowResetVersion: 0 }),
-    [open, autoOpen, latestStep, latestStartedAnchorSeq],
+    () => ({
+      open,
+      auto: autoOpen,
+      latestStep,
+      latestStartedAnchorSeq,
+      rowResetVersion: controller.rowResetVersion,
+      registerRow: controller.registry.registerRow,
+    }),
+    [open, autoOpen, latestStep, latestStartedAnchorSeq,
+      controller.rowResetVersion, controller.registry.registerRow],
   )
-  const firstKey = members?.[0]?.key ?? ''
   const bottom = props.useChatNodeBottom(firstKey)
   const deferCollapse = bottom === true && props.deferCollapse
-  const presentation = props.useChatNodeProcess(firstKey)
   const turnLocation = props.useChatNode(firstKey, (node) => {
     const location = node?.location
     return location?.kind === 'turn' || location?.kind === 'step' ? location.turn : undefined

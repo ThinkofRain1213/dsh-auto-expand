@@ -2,9 +2,9 @@
  * 组内手动展开行登记源，以及思考行和工具行共用的登记 disclosure。
  *
  * 只有 `open && !following` 是手动展开行。登记更新在 layout effect 中进行，
- * 卸载注销放在另一个 effect 的 cleanup 中，避免状态更新先删后加造成瞬时归零。
+ * 卸载注销放在另一个 layout effect 的 cleanup 中，避免状态更新先删后加造成瞬时归零。
  */
-import { useContext, useEffect, useId, useLayoutEffect } from 'react'
+import { useContext, useId, useLayoutEffect } from 'react'
 import { useAutoDisclosure, type AutoDisclosure } from './auto-disclosure.ts'
 import { GroupOpenContext, type RegisterGroupRow } from './group-open-context.ts'
 
@@ -68,7 +68,7 @@ export function useRegisteredAutoDisclosure(autoOpen: boolean): AutoDisclosure {
   }, [id, open, following, registerRow])
 
   // 注销是独立的生命周期语义，不能混入上方更新 effect 的 cleanup。
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     registerRow?.(id, null)
   }, [id, registerRow])
 

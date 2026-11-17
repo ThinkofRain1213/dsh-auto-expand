@@ -117,6 +117,45 @@ test('卸载注销，重挂载从当前实例重新登记且没有残留', (t) =
   assert.equal(registry.getSnapshot(), 0)
 })
 
+test('StrictMode 卸载提交立即注销，通知序列没有瞬时归零或重复通知', () => {
+  const registry = createManualRowRegistry()
+  const notifications = []
+  registry.subscribe(() => { notifications.push(registry.getSnapshot()) })
+  let current
+  let renderer
+  const element = () => createElement(
+    React.StrictMode,
+    null,
+    createElement(
+      GroupOpenContext.Provider,
+      {
+        value: {
+          open: true,
+          auto: false,
+          latestStep: undefined,
+          latestStartedAnchorSeq: undefined,
+          rowResetVersion: 0,
+          registerRow: registry.registerRow,
+        },
+      },
+      createElement(RegisteredRowProbe, {
+        autoOpen: false,
+        onRender: (next) => { current = next },
+      }),
+    ),
+  )
+
+  act(() => { renderer = create(element()) })
+  assert.equal(registry.getSnapshot(), 0)
+  assert.deepEqual(notifications, [], 'StrictMode 首次 effect 重放不得产生瞬时通知')
+
+  act(() => { current.setOpen(true) })
+  assert.equal(registry.getSnapshot(), 1)
+  renderer.unmount()
+  assert.equal(registry.getSnapshot(), 0, '同步卸载返回后、passive effect 刷新前就必须注销')
+  assert.deepEqual(notifications, [1, 0])
+})
+
 test('reset 后归零，同一 reset 不抢回之后的新手动展开', (t) => {
   const registry = createManualRowRegistry()
   const notifications = []

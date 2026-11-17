@@ -3,7 +3,7 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.2，commit ddac96760b
  *
- * 修改点（六处，其余逐字保留）：
+ * 修改点（七处，其余逐字保留）：
  *   1. 本地 `useDisclosure()` → `useAutoDisclosure(controller.autoOpen, groupResetVersion)`：
  *      body 跟随三维判据自动展开/收起，并保留手动覆盖语义。
  *   2. 新增自动展开时的滚动定位：官方 `toggle` 里有 `initialize(...)`，
@@ -15,15 +15,16 @@
  *      class 与渐隐效果，判据函数只是消费它的结果。
  *   6. body 接入三维收起 controller，并通过 context 下发独立 registry 与 reset 代次；
  *      行级 `auto` 仍使用旧的自动展开窗口公式。
+ *   7. 自动收起前把 body 内焦点交给标题按钮，避免官方焦点保护重新展开 body。
  *
  * 保留不动（关键）：
  *   - `capped` 计算 → 400px 高度上限（官方逐字保留，见 spec/MOTION-PLAN.md 6.4）
  *   - `useGroupHeaderAction` → header 显隐动画
- *   - `bodyRef = useGroupAction(grouped && !open, reveal)` → 折叠动画与焦点保护
+ *   - `actionBodyRef = useGroupAction(grouped && !open, reveal)` → 折叠动画与焦点保护
  *   - `useProcessScroll` → 内部滚动跟随与边缘渐变
  *   - 全部 `data-*` 属性 → 官方 CSS 与测试依赖
  */
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type MutableRefObject, type ReactNode } from 'react'
 import {
   IconAgentPresetOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular, IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineRegular,
@@ -43,6 +44,7 @@ import { AutoNodeSeat } from './AutoNodeSeat.tsx'
 import { chatRenderKey, hiddenOrCollapsing, processTitle } from './flow-utils.ts'
 import { useProcessScroll } from './use-process-scroll.ts'
 import { useGroupCollapseController } from './use-group-collapse.ts'
+import { handoffFocusForAutoCollapse } from './focus-on-collapse.ts'
 import { shouldAlignBody, type ScrollAlignState } from './scroll-align.ts'
 import css from './AutoGroupSeat.module.css'
 
@@ -143,7 +145,7 @@ const GroupMembers = memo(function GroupMembers({ members, ...props }: SeatProps
 })
 
 /** process group 的标题按钮。 */
-const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatGroup, usePresentation, t, open, bodyId, toggle }: {
+const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatGroup, usePresentation, t, open, bodyId, toggle, titleButtonRef }: {
   readonly groupKey: GroupKey
   readonly useChatGroup: ChatFlowSlotProps['useChatGroup']
   readonly usePresentation: ChatFlowSlotProps['usePresentation']
@@ -151,6 +153,7 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
   readonly open: boolean
   readonly bodyId: string
   readonly toggle: () => void
+  readonly titleButtonRef: MutableRefObject<HTMLButtonElement | null>
 }) {
   const data = useChatGroup(groupKey, group => group?.data)
   const detailed = usePresentation(policy => data?.closed === false && policy.liveProcessDetail)
@@ -167,7 +170,7 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
   const title = detail === '' ? label : `${label}${t('message.turnProcess.separator')}${detail}`
   const activity = data.closed ? data.summary.counts[0]?.kind ?? 'thinking' : live.activity
   return (
-    <button type="button" className={css.title} aria-expanded={open} aria-controls={bodyId}
+    <button ref={titleButtonRef} type="button" className={css.title} aria-expanded={open} aria-controls={bodyId}
       data-process-activity={activity} onClick={(event) => { event.currentTarget.focus(); toggle() }}>
       <span className={css.leading} aria-hidden="true">
         <span className={css.activityIcon} data-step-process-icon>{PROCESS_ICONS[activity]}</span>
@@ -293,10 +296,22 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     if (outerHidden && rootRef.current !== null && hiddenOrCollapsing(rootRef.current)) setOpen(false)
   }, [outerHidden, rootRef, setOpen])
   const reveal = useCallback(() => { setOpen(true) }, [setOpen])
-  const bodyRef = props.useGroupAction(grouped && !open, reveal)
+  const bodyElementRef = useRef<HTMLDivElement | null>(null)
+  const titleButtonRef = useRef<HTMLButtonElement | null>(null)
+  // 必须先于官方 useGroupAction 注册：官方 layout effect 发现 body 内还有焦点时会 reveal。
+  useLayoutEffect(() => {
+    if (controller.decision.shouldCollapse && grouped && !open) {
+      handoffFocusForAutoCollapse(bodyElementRef.current, titleButtonRef.current)
+    }
+  }, [controller.decision.shouldCollapse, grouped, open])
+  const actionBodyRef = props.useGroupAction(grouped && !open, reveal)
+  const bodyRef = useCallback((element: HTMLDivElement | null) => {
+    bodyElementRef.current = element
+    ;(actionBodyRef as MutableRefObject<HTMLDivElement | null>).current = element
+  }, [actionBodyRef])
   const contentRef = useRef<HTMLDivElement>(null)
   const bodyId = useId()
-  const { edges, events, initialize, realign } = useProcessScroll(bodyRef, contentRef, open, grouped)
+  const { edges, events, initialize, realign } = useProcessScroll(actionBodyRef, contentRef, open, grouped)
   // ── 改动 2：自动展开的滚动定位 ──────────────────────────────────────────
   // 官方 `toggle` 在**手动**展开时调用 `initialize(...)`；自动展开不经过它，
   // 若不补这一步，body 会停在 `scrollTop = 0`。
@@ -362,7 +377,8 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
       data-step-process data-group-expanded-mode={!grouped || undefined}>
       <div ref={headerRef}>
         <ProcessGroupHeader groupKey={groupKey} useChatGroup={useChatGroup}
-          usePresentation={props.usePresentation} t={props.t} open={open} bodyId={bodyId} toggle={toggle} />
+          usePresentation={props.usePresentation} t={props.t} open={open} bodyId={bodyId} toggle={toggle}
+          titleButtonRef={titleButtonRef} />
       </div>
       <div ref={bodyRef} id={bodyId} className={classes.join(' ')} data-step-process-body
         style={height ?? undefined}

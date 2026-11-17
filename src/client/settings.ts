@@ -20,12 +20,23 @@ import {
   DEFAULT_INSPECT_BUTTON_HIDE_SCOPE, type InspectButtonHideScope,
 } from './inspect-button-scope.ts'
 import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
+import {
+  DEFAULT_GROUP_COLLAPSE_CONDITION, DEFAULT_GROUP_COLLAPSE_TIMING,
+  DEFAULT_GROUP_MANUAL_ROW_POLICY,
+  type GroupCollapseCondition, type GroupCollapseTiming, type GroupManualRowPolicy,
+} from '../shared/group-collapse.ts'
 
 /** 本插件设置命名空间（= Host 半边在 `cordis.patch.yml` 里的 entry id）。 */
 export const AUTO_EXPAND_NAMESPACE = 'auto-expand'
 
 /** 字段名（与 Host schema 一致）。 */
 export const GROUP_AUTO_EXPAND_FIELD = 'groupAutoExpand'
+// 三维收起三字段：**在这里再声明一次字面量**，理由同下面的高度三字段——
+// `contract-consistency` 靠正则匹配 `XXX_FIELD = '...'` 建立字段清单，
+// re-export 不带字面量会让这三个字段绕过「两边逐字一致」的检查。
+export const GROUP_COLLAPSE_TIMING_FIELD = 'groupCollapseTiming'
+export const GROUP_COLLAPSE_CONDITION_FIELD = 'groupCollapseCondition'
+export const GROUP_MANUAL_ROW_POLICY_FIELD = 'groupManualRowPolicy'
 export const REASONING_AUTO_EXPAND_FIELD = 'reasoningAutoExpand'
 export const TOOL_AUTO_EXPAND_FIELD = 'toolAutoExpand'
 export const REASONING_COLLAPSE_TIMING_FIELD = 'reasoningCollapseTiming'
@@ -43,6 +54,10 @@ export const GROUP_HEIGHT_HISTORY_FIELD = 'groupHeightHistory'
 /** 默认设置：三个开关默认全开；两个时机默认「下一批操作出现时」；查看按钮不隐藏。 */
 export const DEFAULT_SETTINGS: AutoExpandSettings = {
   groupAutoExpand: true,
+  // 操作组 body 的默认组合：group + always + collapse（与 Host schema 同一来源）。
+  groupCollapseTiming: DEFAULT_GROUP_COLLAPSE_TIMING,
+  groupCollapseCondition: DEFAULT_GROUP_COLLAPSE_CONDITION,
+  groupManualRowPolicy: DEFAULT_GROUP_MANUAL_ROW_POLICY,
   reasoningAutoExpand: true,
   toolAutoExpand: true,
   reasoningCollapseTiming: 'next-node',
@@ -56,6 +71,12 @@ export const DEFAULT_SETTINGS: AutoExpandSettings = {
 /** 本插件设置的可观察快照。 */
 export interface AutoExpandSettings {
   readonly groupAutoExpand: boolean
+  /** 操作组自动收起的时机（组结束 / 整轮结束 / 不自动收起）。 */
+  readonly groupCollapseTiming: GroupCollapseTiming
+  /** 操作组自动收起的条件（总是允许 / 仅在没有手动展开行时）。 */
+  readonly groupCollapseCondition: GroupCollapseCondition
+  /** 实际收起时对本组手动展开行的处理（一并收起 / 保留展开状态）。 */
+  readonly groupManualRowPolicy: GroupManualRowPolicy
   readonly reasoningAutoExpand: boolean
   readonly toolAutoExpand: boolean
   /** 思考的收起时机（与工具同一取值集合）。 */
@@ -104,6 +125,12 @@ export function attachSettingsForm(form: ConfigFormLike): () => void {
     const value = form.getSnapshot().value
     return {
       groupAutoExpand: value?.groupAutoExpand ?? DEFAULT_SETTINGS.groupAutoExpand,
+      groupCollapseTiming:
+        value?.groupCollapseTiming ?? DEFAULT_SETTINGS.groupCollapseTiming,
+      groupCollapseCondition:
+        value?.groupCollapseCondition ?? DEFAULT_SETTINGS.groupCollapseCondition,
+      groupManualRowPolicy:
+        value?.groupManualRowPolicy ?? DEFAULT_SETTINGS.groupManualRowPolicy,
       reasoningAutoExpand: value?.reasoningAutoExpand ?? DEFAULT_SETTINGS.reasoningAutoExpand,
       toolAutoExpand: value?.toolAutoExpand ?? DEFAULT_SETTINGS.toolAutoExpand,
       reasoningCollapseTiming:
@@ -125,6 +152,9 @@ export function attachSettingsForm(form: ConfigFormLike): () => void {
     const next = read()
     const current = settingsSource.getSnapshot()
     if (next.groupAutoExpand === current.groupAutoExpand
+      && next.groupCollapseTiming === current.groupCollapseTiming
+      && next.groupCollapseCondition === current.groupCollapseCondition
+      && next.groupManualRowPolicy === current.groupManualRowPolicy
       && next.reasoningAutoExpand === current.reasoningAutoExpand
       && next.toolAutoExpand === current.toolAutoExpand
       && next.reasoningCollapseTiming === current.reasoningCollapseTiming

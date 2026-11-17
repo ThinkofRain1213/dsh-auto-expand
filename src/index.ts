@@ -16,12 +16,26 @@
  */
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import {
+  DEFAULT_GROUP_COLLAPSE_CONDITION, DEFAULT_GROUP_COLLAPSE_TIMING,
+  DEFAULT_GROUP_MANUAL_ROW_POLICY, GROUP_COLLAPSE_CONDITIONS, GROUP_COLLAPSE_TIMINGS,
+  GROUP_MANUAL_ROW_POLICIES,
+  type GroupCollapseCondition, type GroupCollapseTiming, type GroupManualRowPolicy,
+} from './shared/group-collapse.ts'
 
 /** 浏览器读取本插件设置时使用的命名空间（= 本 Loader entry id）。 */
 export const AUTO_EXPAND_NAMESPACE = 'auto-expand'
 
 /** 设置字段名。 */
 export const GROUP_AUTO_EXPAND_FIELD = 'groupAutoExpand'
+// 三维收起字段（操作组 body 的时机 / 条件 / 手动行策略）。
+//
+// 字段名在这里**再声明一次字面量**，而不是从 `shared/group-collapse.ts` re-export：
+// `contract-consistency` 的字段清单靠正则匹配 `XXX_FIELD = '...'`，`re-export`
+// 不带字面量会让这三个字段绕过「Host / Client 逐字一致」的检查。
+export const GROUP_COLLAPSE_TIMING_FIELD = 'groupCollapseTiming'
+export const GROUP_COLLAPSE_CONDITION_FIELD = 'groupCollapseCondition'
+export const GROUP_MANUAL_ROW_POLICY_FIELD = 'groupManualRowPolicy'
 export const REASONING_AUTO_EXPAND_FIELD = 'reasoningAutoExpand'
 export const TOOL_AUTO_EXPAND_FIELD = 'toolAutoExpand'
 export const REASONING_COLLAPSE_TIMING_FIELD = 'reasoningCollapseTiming'
@@ -32,6 +46,19 @@ export const INSPECT_BUTTON_HIDE_SCOPE_FIELD = 'inspectButtonHideScope'
 export const DEFAULT_GROUP_AUTO_EXPAND = true
 export const DEFAULT_REASONING_AUTO_EXPAND = true
 export const DEFAULT_TOOL_AUTO_EXPAND = true
+
+/**
+ * 三维收起的默认值：`group + always + collapse`。
+ *
+ * 定义在 `shared/group-collapse.ts`（Host 与浏览器 bundle 共用同一份）；
+ * 这里 re-export，使 Host 侧默认值与字段常量一样可被引用，同时不产生第二份
+ * 字面量。
+ */
+export {
+  DEFAULT_GROUP_COLLAPSE_CONDITION,
+  DEFAULT_GROUP_COLLAPSE_TIMING,
+  DEFAULT_GROUP_MANUAL_ROW_POLICY,
+}
 
 /**
  * 收起时机的全部取值，**顺序 = 收起由早到晚**（与下拉展示顺序一致）。
@@ -101,6 +128,12 @@ export const DEFAULT_GROUP_HEIGHT_PERCENT = 100
 export interface AutoExpandSettings {
   /** 当前运行的 process group body 是否自动展开。 */
   groupAutoExpand: boolean
+  /** 操作组自动收起的时机（组结束 / 整轮结束 / 不自动收起）。 */
+  groupCollapseTiming: GroupCollapseTiming
+  /** 操作组自动收起的条件（总是允许 / 仅在没有手动展开行时）。 */
+  groupCollapseCondition: GroupCollapseCondition
+  /** 实际收起时对本组手动展开行的处理（一并收起 / 保留展开状态）。 */
+  groupManualRowPolicy: GroupManualRowPolicy
   /** 流式中的思考块是否自动展开。 */
   reasoningAutoExpand: boolean
   /** 当前运行的 process group 内的工具行是否自动展开。 */
@@ -122,6 +155,9 @@ export interface AutoExpandSettings {
 /** 运行时设置投影到浏览器。 */
 export interface Config {
   groupAutoExpand: Volatile<boolean>
+  groupCollapseTiming: Volatile<GroupCollapseTiming>
+  groupCollapseCondition: Volatile<GroupCollapseCondition>
+  groupManualRowPolicy: Volatile<GroupManualRowPolicy>
   reasoningAutoExpand: Volatile<boolean>
   toolAutoExpand: Volatile<boolean>
   reasoningCollapseTiming: Volatile<ReasoningCollapseTiming>
@@ -140,6 +176,14 @@ export interface Config {
  */
 export const Config = z.object({
   [GROUP_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_GROUP_AUTO_EXPAND).volatile(),
+  // 三维收起：旧存档缺字段时由 `.default(...)` 读出 `group + always + collapse`。
+  // 取值列表来自共享模块，Host 不复制第二份枚举。
+  [GROUP_COLLAPSE_TIMING_FIELD]: z.union([...GROUP_COLLAPSE_TIMINGS])
+    .default(DEFAULT_GROUP_COLLAPSE_TIMING).volatile(),
+  [GROUP_COLLAPSE_CONDITION_FIELD]: z.union([...GROUP_COLLAPSE_CONDITIONS])
+    .default(DEFAULT_GROUP_COLLAPSE_CONDITION).volatile(),
+  [GROUP_MANUAL_ROW_POLICY_FIELD]: z.union([...GROUP_MANUAL_ROW_POLICIES])
+    .default(DEFAULT_GROUP_MANUAL_ROW_POLICY).volatile(),
   [REASONING_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_REASONING_AUTO_EXPAND).volatile(),
   [TOOL_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_TOOL_AUTO_EXPAND).volatile(),
   // enum 写法照官方 `ui-chat/src/chat-settings.ts:75`。

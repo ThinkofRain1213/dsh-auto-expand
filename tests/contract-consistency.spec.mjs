@@ -42,6 +42,7 @@ const hostSource = read('src/index.ts')
 const clientIndex = read('src/client/index.ts')
 const clientSettings = read('src/client/settings.ts')
 const clientLocales = read('src/client/locales.ts')
+const sharedGroupCollapse = read('src/shared/group-collapse.ts')
 const patch = read('cordis.patch.yml')
 
 test('bundle patch 文件存在且只挂载本包', () => {
@@ -106,6 +107,7 @@ test('Host schema 字段名 === Client 字段名', () => {
   const fieldPatterns = [
     /(?:GROUP|REASONING|TOOL)_AUTO_EXPAND_FIELD\s*=\s*'([^']+)'/g,
     /(?:REASONING|TOOL)_COLLAPSE_TIMING_FIELD\s*=\s*'([^']+)'/g,
+    /(?:GROUP_COLLAPSE_TIMING|GROUP_COLLAPSE_CONDITION|GROUP_MANUAL_ROW_POLICY)_FIELD\s*=\s*'([^']+)'/g,
     /INSPECT_BUTTON_HIDE_SCOPE_FIELD\s*=\s*'([^']+)'/g,
     /GROUP_HEIGHT_(?:UNLIMITED|PERCENT|HISTORY)_FIELD\s*=\s*'([^']+)'/g,
   ]
@@ -114,8 +116,8 @@ test('Host schema 字段名 === Client 字段名', () => {
     [...source.matchAll(pattern)].map(match => match[1]))
   const hostFields = collectFields(hostSource)
   const clientFields = collectFields(clientSettings)
-  assert.equal(hostFields.length, 9, `Host 侧应声明 9 个字段，实际 ${hostFields.length}`)
-  assert.equal(clientFields.length, 9, `Client 侧应声明 9 个字段，实际 ${clientFields.length}`)
+  assert.equal(hostFields.length, 12, `Host 侧应声明 12 个字段，实际 ${hostFields.length}`)
+  assert.equal(clientFields.length, 12, `Client 侧应声明 12 个字段，实际 ${clientFields.length}`)
   // 自检：任何一条字段名为空或重复，都说明某条正则的取值组错了。
   for (const [side, fields] of [['Host', hostFields], ['Client', clientFields]]) {
     assert.ok(fields.every(name => typeof name === 'string' && name.length > 0),
@@ -233,6 +235,98 @@ test('两个时机下拉共用同一份选项（思考与工具对称）', () =>
   const usages = [...source.matchAll(/options=\{(\w+)\}/g)].map(match => match[1])
   assert.deepEqual(usages, ['timingOptions', 'timingOptions', 'scopeOptions'],
     '两个时机下拉共用 timingOptions；隐藏范围用自己那一份 scopeOptions')
+})
+
+// ── 操作组三维收起（group + always + collapse）──────────────────────────
+
+test('三维收起的字段名与设计一致', () => {
+  for (const [name, value] of [
+    ['GROUP_COLLAPSE_TIMING_FIELD', 'groupCollapseTiming'],
+    ['GROUP_COLLAPSE_CONDITION_FIELD', 'groupCollapseCondition'],
+    ['GROUP_MANUAL_ROW_POLICY_FIELD', 'groupManualRowPolicy'],
+  ]) {
+    for (const [side, source] of [['Host', hostSource], ['Client', clientSettings]]) {
+      assert.equal(capture(source, new RegExp(`${name}\\s*=\\s*'([^']+)'`), `${side} ${name}`), value)
+    }
+  }
+})
+
+test('三维收起的取值列表只在共享模块里定义一次', () => {
+  /**
+   * 从源码里取出某个数组字面量的成员。
+   * @param {string} source - 源码文本。
+   * @param {string} name - 常量名。
+   * @returns {string[]} 成员列表。
+   */
+  const membersOf = (source, name) => {
+    const block = new RegExp(`\\b${name}[^=\\n]*=\\s*\\[([^\\]]*)\\]`).exec(source)
+    assert.ok(block !== null, `找不到 ${name} 的定义`)
+    return [...block[1].matchAll(/'([^']+)'/g)].map(match => match[1])
+  }
+  assert.deepEqual(membersOf(sharedGroupCollapse, 'GROUP_COLLAPSE_TIMINGS'),
+    ['group', 'turn', 'never'], '顺序 = 下拉展示顺序')
+  assert.deepEqual(membersOf(sharedGroupCollapse, 'GROUP_COLLAPSE_CONDITIONS'),
+    ['always', 'no-manual-rows'], '顺序 = 下拉展示顺序')
+  assert.deepEqual(membersOf(sharedGroupCollapse, 'GROUP_MANUAL_ROW_POLICIES'),
+    ['collapse', 'preserve'], '顺序 = 下拉展示顺序')
+  // Host 与 Client 都必须引用共享列表，不得复制第二份。
+  for (const [side, source] of [['Host', hostSource], ['Client', clientSettings]]) {
+    for (const name of [
+      'GROUP_COLLAPSE_TIMINGS', 'GROUP_COLLAPSE_CONDITIONS', 'GROUP_MANUAL_ROW_POLICIES',
+    ]) {
+      assert.equal(new RegExp(`\\b${name}[^=\\n]*=\\s*\\[`).test(source), false,
+        `${side} 侧不应复制 ${name}；取值列表必须来自 shared/group-collapse.ts`)
+    }
+  }
+})
+
+test('三个默认值只在共享模块定义，且为 group + always + collapse', () => {
+  for (const [name, value] of [
+    ['DEFAULT_GROUP_COLLAPSE_TIMING', 'group'],
+    ['DEFAULT_GROUP_COLLAPSE_CONDITION', 'always'],
+    ['DEFAULT_GROUP_MANUAL_ROW_POLICY', 'collapse'],
+  ]) {
+    assert.match(sharedGroupCollapse, new RegExp(`${name}\\s*:\\s*\\w+\\s*=\\s*'${value}'`),
+      `${name} 必须在共享模块里定义为 '${value}'`)
+  }
+  // 两端从共享模块导入（路径各自指向它），而不是各写一份字面量。
+  assert.match(hostSource, /from '\.\/shared\/group-collapse\.ts'/)
+  assert.match(clientSettings, /from '\.\.\/shared\/group-collapse\.ts'/)
+  for (const [side, source] of [['Host', hostSource], ['Client', clientSettings]]) {
+    for (const name of [
+      'DEFAULT_GROUP_COLLAPSE_TIMING', 'DEFAULT_GROUP_COLLAPSE_CONDITION',
+      'DEFAULT_GROUP_MANUAL_ROW_POLICY',
+    ]) {
+      assert.equal(new RegExp(`${name}\\s*=\\s*'`).test(source), false,
+        `${side} 侧不应重新定义 ${name}，必须复用共享默认值`)
+    }
+  }
+})
+
+test('Host schema 三个新字段都用共享列表 + 共享默认值 + volatile', () => {
+  for (const [field, list, fallback] of [
+    ['GROUP_COLLAPSE_TIMING_FIELD', 'GROUP_COLLAPSE_TIMINGS', 'DEFAULT_GROUP_COLLAPSE_TIMING'],
+    ['GROUP_COLLAPSE_CONDITION_FIELD', 'GROUP_COLLAPSE_CONDITIONS', 'DEFAULT_GROUP_COLLAPSE_CONDITION'],
+    ['GROUP_MANUAL_ROW_POLICY_FIELD', 'GROUP_MANUAL_ROW_POLICIES', 'DEFAULT_GROUP_MANUAL_ROW_POLICY'],
+  ]) {
+    assert.match(hostSource, new RegExp(
+      `${field}\\]:\\s*z\\.union\\(\\[\\.\\.\\.${list}\\]\\)\\s*`
+      + `\\.default\\(${fallback}\\)\\.volatile\\(\\)`,
+    ), `${field} 必须用 z.union([...${list}]).default(${fallback}).volatile()`)
+  }
+})
+
+test('客户端快照的读取与相等比较覆盖三个新字段', () => {
+  // attachSettingsForm 的 read() 逐字段取值，漏一个字段会让该设置永远停在默认值：
+  // UI 上能改、写进 Host 也成功，但渲染层读到的还是旧值——不报错、只是不生效。
+  for (const field of ['groupCollapseTiming', 'groupCollapseCondition', 'groupManualRowPolicy']) {
+    assert.match(clientSettings,
+      new RegExp(`${field}:\\s*value\\?\\.${field}\\s*\\?\\?\\s*DEFAULT_SETTINGS\\.${field}`),
+      `attachSettingsForm 的 read() 必须读取 ${field}`)
+    assert.match(clientSettings,
+      new RegExp(`next\\.${field}\\s*===\\s*current\\.${field}`),
+      `sync() 的比较必须包含 ${field}，否则该字段变化不会通知订阅者`)
+  }
 })
 
 // ── P9：查看按钮的隐藏范围 ──────────────────────────────────────────────

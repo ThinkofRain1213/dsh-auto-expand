@@ -1,5 +1,5 @@
 /**
- * 设置卡片十二行的状态推导：四个开关 + 六个下拉 + 高度值两行。
+ * 设置卡片十二行的状态推导：四个开关 + 七个下拉 + 一个数字输入。
  *
  * 具体为：操作组（1 开关 + 组级收起三维 3 下拉）、思考（1 开关 + 1 下拉）、
  * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、高度（1 数字 + 1 开关 + 1 范围下拉）。
@@ -110,15 +110,20 @@ export interface NumberRowState {
 }
 
 /**
- * 被门控的**开关行**：既带值（`checked`）又带锁定原因。
+ * 被门控的**开关行**：既带值（`checked`）又带锁定状态。
  *
- * 高度第一行（「不限制高度」）只在应用范围没有生效窗口时被锁；它自己的值
- * 不构成锁定原因，所以 `gate` 只有 `none | mode`。
+ * 与 {@link SwitchRowState} 的区别：没有 `gatedText`——高度这一组只有
+ * 「不限制高度」一行是开关，而它的描述在 `locked` 时直接换成
+ * {@link SettingsCardState.heightValueLockReason} 对应的一句，
+ * 不需要额外的布尔去驱动文案。
+ *
+ * **刻意不带 `gate`**：这一行只有一个锁定来源（应用范围没有生效窗口），
+ * 「被谁锁」的信息已经由 `heightValueLockReason` 表达；再存一份枚举就是
+ * 同一个事实的第二个来源，渲染层也可能悄悄只读其中一份。
  */
 export interface GatedSwitchRowState {
   readonly checked: boolean
   readonly locked: boolean
-  readonly gate: 'none' | 'mode'
 }
 
 /** 整张卡片的十二行状态。 */
@@ -162,19 +167,12 @@ export interface SettingsCardState {
    */
   readonly heightUnlimited: GatedSwitchRowState
   /**
-   * 高度第二行（百分比输入框）：**只被高度本身锁**。
+   * 高度第二行（百分比输入框）：被「不限制高度」或应用范围锁。
    *
    * 先看「不限制高度」（`unlimited`），再看应用范围（`mode`）；
    * 两者都不成立时才可操作。
    */
   readonly heightPercent: NumberRowState
-  /**
-   * 高度第三行（下拉「自定义高度应用范围」）。**永不锁定。**
-   *
-   * 它是高度这一组里唯一能独立决策的控件：范围决定高度值是否有意义，
-   * 所以范围本身不能被高度值或总开关锁住。
-   */
-  readonly heightMode: SelectRowState
   /**
    * 高度值（百分比与「不限制高度」）是否因应用范围而失去意义。
    *
@@ -305,7 +303,6 @@ export function deriveSettingsCardState(values: SettingsCardValues): SettingsCar
     heightUnlimited: {
       checked: values.groupHeightUnlimited,
       locked: heightValuesLocked,
-      gate: heightValuesLocked ? 'mode' : 'none',
     },
     // 百分比输入框有**两个**锁定来源，按「更直接」优先上报：
     //   1. 「不限制高度」开启 → 数字本来就不参与计算；
@@ -317,9 +314,6 @@ export function deriveSettingsCardState(values: SettingsCardValues): SettingsCar
       : heightValuesLocked
         ? { locked: true, gate: 'mode' }
         : { locked: false, gate: 'none' },
-    // 范围下拉**永不锁**：它是高度组里唯一能独立决策的控件，
-    // 也是用户把高度值从锁定状态里救回来的入口。
-    heightMode: { locked: false, gate: 'none' },
     heightValuesLocked,
     heightValueLockReason,
   }

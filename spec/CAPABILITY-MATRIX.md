@@ -360,11 +360,69 @@ controllerAutoOpen = groupAutoExpand && bodyWindowOpen && !shouldCollapse
 | # | 能力 | 作用对象 | 官方现状 | 插件现状 | 状态 |
 |---|---|---|---|---|---|
 | C1 | 操作组 400px 上限 | group body | 官方公式 `grouped && (!deferCompletedTurns \|\| open)` | **已还原为官方** | ✅ |
-| C2 | 完整展示当前轮（去掉上限） | 当前 group body | 无此概念 | 设计完成 | ⏸️ `SETTINGS-EXTENSION.md` §2 |
-| C3 | 历史轮次最大高度 | 历史 group body | 官方公式 | 设计完成 | ⏸️ `SETTINGS-EXTENSION.md` §3 |
+| C2 | 完整展示当前轮（去掉上限） | 当前 group body | 无此概念 | 「不限制高度」= 无上限；百分比自定义高度 | ✅ 已实施 |
+| C3 | 历史轮次最大高度 | 历史 group body | 官方公式 | 仅「全部应用」档写；其余档回到官方公式 | ✅ 2026-11-18 |
 | C4 | 思考块最大高度 | reasoning body | **无上限**（官方设计） | — | ❌ `SETTINGS-EXTENSION.md` §7 |
 | C5 | 内层滚动搬到外层 | group body | 内层 400px 内部滚动 | — | ❌ 见 §7 |
 | C6 | 内容增长时外层平滑 | 外层视口 | `followTail()` 默认 **`instant`** 硬写 | — | ❌ `MOTION-PLAN.md` §6.3 |
+
+#### 1.3.1 自定义高度与应用范围三档（2026-11-18，✅ 已实施）
+
+高度值只有两态（有上限百分比 / 无上限），「写给哪些组」由 `groupHeightMode` 决定：
+
+| 值 | 中文 | 语义 |
+|---|---|---|
+| `off` | 关闭自定义高度 | 当前组与历史组都用官方公式，不写内联样式 |
+| `auto-expand`（默认） | 仅自动展开 | 仅 `groupAutoExpand && isCurrent && capped` 时写 |
+| `all` | 全部应用 | 当前组与历史组都写，**不受** `groupAutoExpand` 限制 |
+
+判据（`src/client/group-height.ts`，按顺序命中，先命中先返回）：
+
+```
+mode === 'off'                                             → null
+!capped                                                    → null   // detailed 平铺不干预
+mode === 'auto-expand' && (!groupAutoExpand || !isCurrent)  → null
+unlimited                                                   → { maxHeight: 'none', overflowY: 'visible' }
+percent === 100                                             → null   // 与官方逐像素相同
+其他                                                        → min(percent*4px, percent*0.5vh)
+```
+
+**历史组独立生效**：`all` 不看 `groupAutoExpand`，因此「总开关关闭 + 历史组手动展开」
+时自定义高度仍然应用；`off` 与 `auto-expand` 在任何组合下都不碰历史组。
+
+**旧设置迁移**（`groupHeightHistory` 只作只读来源。schema **不给新字段默认值**——
+schemastery 缺省返回 `undefined`，加了默认值会遮蔽旧 `true`）：
+
+| 旧配置 | `groupHeightMode` 结果 |
+|---|---|
+| 新字段存在 | 用新值（优先于旧布尔） |
+| `groupHeightHistory: true` | `all` |
+| `groupHeightHistory: false` / 缺失 | `auto-expand` |
+
+迁移只发生在读取层；旧字段保留在配置里、不做删除或破坏性格式转换，设置页不再渲染它。
+
+**设置页门控与标题灰化**（`settings-card-state.ts` + `settings-card.tsx`）：
+
+| 当前状态 | 展开高度（%） | 不限制高度 | 应用范围下拉 |
+|---|---|---|---|
+| `off` | 锁（`mode`） | 锁 | 可操作 |
+| `auto-expand` + 总开关关 | 锁（`mode`） | 锁 | 可操作 |
+| `auto-expand` + 总开关开 | 可操作 | 可操作 | 可操作 |
+| `all`（总开关任意） | 可操作 | 可操作 | 可操作 |
+| `unlimited = true` | 锁（`unlimited`，**优先于** `mode`） | 可操作 | 可操作 |
+
+- 锁定只禁止输入、**不清空已保存值**；范围下拉**永不锁**——它决定高度值是否还有意义，
+  也是用户把高度值救回来的入口；
+- 范围锁的文案分两种场景：用户自己关掉范围（`mode-off`）与范围依赖的总开关关了
+  （`mode-auto-expand`），不能共用一句「不生效」；
+- 总开关关闭时，**标题灰化只覆盖实际被锁的思考/工具四行与这两个分组标题**
+  （`Section.gated` 只给 `<h3>` 追加 class，不改 section DOM 结构）；「隐藏查看按钮」
+  保持独立、不随组灰化；高度分组标题**不灰化**，因为范围下拉始终有意义。
+
+**证据**：`tests/group-height.spec.mjs`（纯判据与三档）、
+`tests/group-height-mode-settings.spec.mjs`（真实 Host schema 缺省与 Client 旧值迁移）、
+`tests/settings-card-state.spec.mjs`（门控矩阵、排列顺序与标题灰化的源码契约）、
+`tests/contract-consistency.spec.mjs`（字段/枚举/文案契约）。
 
 ### 1.4 D 组：动画
 
@@ -380,7 +438,7 @@ controllerAutoOpen = groupAutoExpand && bodyWindowOpen && !shouldCollapse
 
 | # | 约束 | 现状 |
 |---|---|---|
-| E1 | **历史轮次完全不受影响** | ✅ 本插件的核心承诺，未破坏 |
+| E1 | **历史轮次默认完全不受影响** | ✅ 核心承诺未破坏；唯一例外是用户显式把自定义高度范围设为「全部应用」（2026-11-18：历史组只应用高度，展开/收起仍完全不动） |
 | E2 | 手动覆盖优先（「先发生者」） | ✅ `useAutoDisclosure`：`override` **跨 `autoOpen` 翻转保留**，只有一次性 `resetVersion` 变化才清除（2026-11-18 修正；旧实现会丢弃手动覆盖） |
 | E3 | 搜索能命中折叠内容（`hidden="until-found"`） | ✅ 沿用官方 `searchable-hidden.ts` |
 | E4 | 焦点保护 | ✅ 沿用官方；插件自动收起前先把组内焦点交给标题按钮，避免官方 `reveal()` 撤回本次收起（2026-11-18） |
@@ -611,7 +669,7 @@ const expanded = expandedVersion === version   // 初始必为折叠
 | 3 | 工具收起时机 | B4 | 是 1 的一部分（语义 A 已内含「随 group 收起」）；仅在细化时才独立 |
 | 4 | 自建动画 | D5（含 D3 / D4） | 要动官方动画引擎，需先验证 `MOTION-PLAN.md` §6.5；风险与验证成本最高 |
 | 5 | 操作组时机细化 | A1 / B1 | A1 已实现；只剩「时机可配置」，价值低于上面四项 |
-| 6 | 完整展示当前轮 / 历史最大高度 | C2 / C3 | 用户已暂缓（`SETTINGS-EXTENSION.md`） |
+| ~~6~~ ✅ | ~~完整展示当前轮 / 历史最大高度~~ **已完成** | C2 / C3 | 已实施为百分比/无上限两态 + 三档应用范围（2026-11-18），`capped` 仍消费官方判据 |
 | — | 内容增长平滑 / 搬外层 | C5 / C6 | ❌ 已否决 |
 | — | 只展开最新一条 | A3 细化 | ❌ 不推荐（`P7-PLAN.md` §7） |
 | — | 按工具细分 | A4 | ⏸️ 用户已预埋为未来功能 |

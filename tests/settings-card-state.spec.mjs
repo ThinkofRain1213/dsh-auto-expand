@@ -218,7 +218,8 @@ test('隐藏范围：思考开关不影响 idle', () => {
 // ── 高度三行：百分比 → 不限制高度 → 应用范围 ─────────────────────────────
 //
 // 门控表（设计文档 §5.2）：
-//  - 范围 = `off` → 百分比与「不限制高度」都锁，范围下拉可操作；
+//  - 范围 = `off` → 百分比与「不限制高度」都锁（范围下拉本身永不开锁，
+//    那是 JSX 契约，见下方「范围下拉永远不传 locked」用例）；
 //  - 范围 = `auto-expand` + 总开关关闭 → 同上；总开关开启 → 都不锁；
 //  - 范围 = `all` → 无论总开关都只按「不限制高度」规则锁百分比；
 //  - 「不限制高度」开启 → 百分比锁，且该原因优先于范围锁。
@@ -232,8 +233,6 @@ test('高度值锁定公式：off 恒锁，auto-expand 看总开关，all 恒不
       const label = `mode=${mode} groupAutoExpand=${groupAutoExpand}`
       assert.equal(state.heightValuesLocked, expected, `${label}：高度值锁定公式错误`)
       assert.equal(state.heightUnlimited.locked, expected, `${label}：「不限制高度」锁状态错误`)
-      assert.equal(state.heightUnlimited.gate, expected ? 'mode' : 'none',
-        `${label}：「不限制高度」锁定原因错误`)
       assert.equal(state.heightPercent.locked, expected, `${label}：百分比框锁状态错误`)
       assert.equal(state.heightPercent.gate, expected ? 'mode' : 'none',
         `${label}：百分比锁定原因错误`)
@@ -241,14 +240,15 @@ test('高度值锁定公式：off 恒锁，auto-expand 看总开关，all 恒不
   }
 })
 
-test("'off'：百分比与无上限都锁，范围下拉常开", () => {
+test("'off'：百分比与无上限都锁", () => {
+  // 范围下拉**永不锁**由 JSX 契约用例（「范围下拉永远不传 locked」）保证：
+  // 状态推导里刻意不再存一份 `heightMode`，避免同一个事实有两个来源。
   for (const groupAutoExpand of [true, false]) {
     const state = deriveSettingsCardState(values(groupAutoExpand, true, true,
       { unlimited: false, mode: 'off' }))
+    assert.equal(state.heightValuesLocked, true)
     assert.equal(state.heightUnlimited.locked, true, '关闭自定义高度时无上限开关无意义')
     assert.equal(state.heightPercent.gate, 'mode')
-    assert.equal(state.heightMode.locked, false, '范围下拉必须始终可用，用户先选范围再配值')
-    assert.equal(state.heightMode.gate, 'none')
   }
 })
 
@@ -258,14 +258,12 @@ test("'auto-expand' + 总开关关闭：两项都锁；总开关开启：全部�
   assert.equal(masterOff.heightValuesLocked, true)
   assert.equal(masterOff.heightUnlimited.locked, true)
   assert.equal(masterOff.heightPercent.gate, 'mode')
-  assert.equal(masterOff.heightMode.locked, false)
 
   const masterOn = deriveSettingsCardState(values(true, true, true,
     { unlimited: false, mode: 'auto-expand' }))
   assert.equal(masterOn.heightValuesLocked, false)
   assert.equal(masterOn.heightUnlimited.locked, false)
   assert.equal(masterOn.heightPercent.gate, 'none')
-  assert.equal(masterOn.heightMode.locked, false)
 })
 
 test("'all'：总开关开或关都不锁高度值", () => {
@@ -275,7 +273,6 @@ test("'all'：总开关开或关都不锁高度值", () => {
     assert.equal(state.heightValuesLocked, false, '`all` 不受自动展开总开关限制')
     assert.equal(state.heightUnlimited.locked, false)
     assert.equal(state.heightPercent.gate, 'none')
-    assert.equal(state.heightMode.locked, false)
   }
 })
 
@@ -289,7 +286,7 @@ test('unlimited 锁优先于 mode 锁：范围关闭时百分比仍报 unlimited
     '两个原因同时成立时先报最直接的那个：百分比本来就不生效')
 })
 
-test("'all' + unlimited=true：仅百分比锁，无上限与范围都可操作", () => {
+test("'all' + unlimited=true：仅百分比锁，无上限可操作", () => {
   const state = deriveSettingsCardState(values(false, true, true,
     { unlimited: true, mode: 'all' }))
   assert.equal(state.heightValuesLocked, false)
@@ -297,7 +294,6 @@ test("'all' + unlimited=true：仅百分比锁，无上限与范围都可操作"
   assert.equal(state.heightUnlimited.checked, true)
   assert.equal(state.heightPercent.locked, true)
   assert.equal(state.heightPercent.gate, 'unlimited')
-  assert.equal(state.heightMode.locked, false)
 })
 
 test('锁定不修改 checked / value，也不修改入参', () => {
@@ -430,7 +426,7 @@ test('三维收起默认组合：三行均未锁', () => {
 
 test('总开关关闭：三个新行全锁，且不碰设置值', () => {
   const input = values(false, true, true,
-    { unlimited: true, history: true },
+    { unlimited: true, mode: 'all' },
     { timing: 'turn', condition: 'no-manual-rows' })
   const before = JSON.stringify(input)
   const state = deriveSettingsCardState(input)
@@ -449,7 +445,7 @@ test('总开关关闭：三个新行全锁，且不碰设置值', () => {
 
 test('时机为 never：条件与策略因 never 锁定，时机本身可操作', () => {
   const state = deriveSettingsCardState(values(true, true, true,
-    { unlimited: false, history: false }, { timing: 'never', condition: 'always' }))
+    undefined, { timing: 'never', condition: 'always' }))
   assert.deepEqual(state.groupTiming, { locked: false, gate: 'none' })
   assert.deepEqual(state.groupCondition, { locked: true, gate: 'never' })
   assert.deepEqual(state.manualRowPolicy, { locked: true, gate: 'never' },
@@ -458,7 +454,7 @@ test('时机为 never：条件与策略因 never 锁定，时机本身可操作'
 
 test('时机为 never 且条件为 no-manual-rows：策略仍报 never（更上层原因）', () => {
   const state = deriveSettingsCardState(values(true, true, true,
-    { unlimited: false, history: false }, { timing: 'never', condition: 'no-manual-rows' }))
+    undefined, { timing: 'never', condition: 'no-manual-rows' }))
   assert.equal(state.groupCondition.gate, 'never')
   assert.equal(state.manualRowPolicy.gate, 'never',
     '描述里应点名最上层的原因：没有收起事件时，条件本身也已失效')
@@ -466,7 +462,7 @@ test('时机为 never 且条件为 no-manual-rows：策略仍报 never（更上�
 
 test('条件为 no-manual-rows：仅策略锁定，时机与条件均可操作', () => {
   const state = deriveSettingsCardState(values(true, true, true,
-    { unlimited: false, history: false }, { timing: 'group', condition: 'no-manual-rows' }))
+    undefined, { timing: 'group', condition: 'no-manual-rows' }))
   assert.deepEqual(state.groupTiming, { locked: false, gate: 'none' })
   assert.deepEqual(state.groupCondition, { locked: false, gate: 'none' })
   assert.deepEqual(state.manualRowPolicy, { locked: true, gate: 'no-manual-rows' },
@@ -475,7 +471,7 @@ test('条件为 no-manual-rows：仅策略锁定，时机与条件均可操作',
 
 test('时机为 turn：三门均未锁（turn 与 group 同样产生收起事件）', () => {
   const state = deriveSettingsCardState(values(true, true, true,
-    { unlimited: false, history: false }, { timing: 'turn', condition: 'always' }))
+    undefined, { timing: 'turn', condition: 'always' }))
   assert.deepEqual(state.groupTiming, { locked: false, gate: 'none' })
   assert.deepEqual(state.groupCondition, { locked: false, gate: 'none' })
   assert.deepEqual(state.manualRowPolicy, { locked: false, gate: 'none' })
@@ -486,7 +482,7 @@ test('三维门控的全组合矩阵（总开关 × 时机 × 条件）', () => 
     for (const timing of ['group', 'turn', 'never']) {
       for (const condition of ['always', 'no-manual-rows']) {
         const state = deriveSettingsCardState(values(group, true, true,
-          { unlimited: false, history: false }, { timing, condition }))
+          undefined, { timing, condition }))
         const timingGate = group ? 'none' : 'workGroup'
         const conditionGate = !group ? 'workGroup' : timing === 'never' ? 'never' : 'none'
         const policyGate = !group ? 'workGroup'
@@ -509,7 +505,7 @@ test('三维门控不依赖思考/工具开关：两类行关闭时新行仍可�
   // 设计文档 §7.2 末条：即使某类行自动展开关闭，用户仍可能手动打开它，
   // 因此收起条件与策略依然有意义，不能被那两个开关锁住。
   const state = deriveSettingsCardState(values(true, false, false,
-    { unlimited: false, history: false }, { timing: 'group', condition: 'no-manual-rows' }))
+    undefined, { timing: 'group', condition: 'no-manual-rows' }))
   assert.equal(state.groupTiming.locked, false)
   assert.equal(state.groupCondition.locked, false)
   assert.equal(state.manualRowPolicy.gate, 'no-manual-rows')

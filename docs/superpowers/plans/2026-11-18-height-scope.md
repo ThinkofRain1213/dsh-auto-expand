@@ -46,7 +46,7 @@
   - `GroupHeightInput` 以 `mode: GroupHeightMode` 取代 `history: boolean`，其余输入不变
   - `groupHeight(input: GroupHeightInput): GroupHeightStyle | null`
 
-- [ ] **Step 1: 把旧测试改为三档行为并先运行 RED**
+- [x] **Step 1: 把旧测试改为三档行为并先运行 RED**
 
 至少覆盖：
 - 常量、默认值与三档顺序。
@@ -58,18 +58,18 @@
 Run: `node --import ./scripts/ts-transform.mjs --test tests/group-height.spec.mjs`
 Expected: 新用例因 `history` 旧接口/缺少 `mode` 判据而失败。
 
-- [ ] **Step 2: 实现枚举与最小判据修改**
+- [x] **Step 2: 实现枚举与最小判据修改**
 
 顺序固定：`off → !capped → auto-expand 窗口 → unlimited → percent===100 → 百分比`。不要保留 `history` 分支。
 
-- [ ] **Step 3: 运行定向测试与 typecheck**
+- [x] **Step 3: 运行定向测试与 typecheck**
 
 Run: `node --import ./scripts/ts-transform.mjs --test tests/group-height.spec.mjs`
 Expected: PASS。
 Run: `pnpm typecheck`
 Expected: 只允许后续任务尚未接线的明确调用点错误，记录并交给 Task 2/3；不得留下本文件自身类型错误。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```powershell
 git add src/client/group-height.ts tests/group-height.spec.mjs
@@ -93,7 +93,7 @@ git commit -m "feat: 增加自定义高度三档判据"
   - Client `ConfigFormLike` 的读取值允许旧可选 `groupHeightHistory?: boolean`。
   - 读取优先级：`groupHeightMode ?? (groupHeightHistory === true ? 'all' : 'auto-expand')`。
 
-- [ ] **Step 1: 写真实 schema/快照迁移失败测试**
+- [x] **Step 1: 写真实 schema/快照迁移失败测试**
 
 复用 `tests/group-collapse-settings.spec.mjs` 的 registerHooks 方式，不复制一份大段测试框架：
 - Host `Config({})` 的 `groupHeightMode.get() === undefined`。
@@ -108,22 +108,22 @@ git commit -m "feat: 增加自定义高度三档判据"
 Run: `node --import ./scripts/ts-transform.mjs --test tests/group-height-mode-settings.spec.mjs`
 Expected: 因新字段/迁移逻辑缺失而失败。
 
-- [ ] **Step 2: 实现 Host schema 与 Client 迁移**
+- [x] **Step 2: 实现 Host schema 与 Client 迁移**
 
 Host 新字段使用 `z.union([...GROUP_HEIGHT_MODES]).volatile()`，**不得加 `.default()`**；旧布尔字段保留用于旧配置读取。Client `DEFAULT_SETTINGS` 使用 `'auto-expand'`，读取与 equality 替换为新字段。
 
-- [ ] **Step 3: 更新 AutoGroupSeat 入参与契约测试**
+- [x] **Step 3: 更新 AutoGroupSeat 入参与契约测试**
 
 只把 `history: settings.groupHeightHistory` 改为 `mode: settings.groupHeightMode`；不得改高度之外的 seat 行为。
 
-- [ ] **Step 4: 运行完整测试与 typecheck**
+- [x] **Step 4: 运行完整测试与 typecheck**
 
 Run: `pnpm test`
 Expected: PASS（记录总数）。
 Run: `pnpm typecheck`
 Expected: PASS；若设置页仍使用旧字段导致错误，只允许 Task 3 指定位置的待接线错误，不得用 `any` 掩盖。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add src/index.ts src/client/settings.ts src/client/flow/AutoGroupSeat.tsx tests/group-height-mode-settings.spec.mjs tests/contract-consistency.spec.mjs
@@ -146,7 +146,7 @@ git commit -m "feat: 迁移高度范围设置并兼容旧配置"
   - `heightPercent.gate = 'unlimited' | 'mode' | 'none'`，其中 unlimited 锁优先于 mode 锁。
   - `Section` 支持 `gated?: boolean`，只给标题追加现有 `css.gated`，不改 section DOM 结构。
 
-- [ ] **Step 1: 写完整门控与顺序失败测试**
+- [x] **Step 1: 写完整门控与顺序失败测试**
 
 断言：
 - `'off'`：百分比和无上限均锁，范围下拉不锁。
@@ -161,22 +161,22 @@ git commit -m "feat: 迁移高度范围设置并兼容旧配置"
 Run: `node --import ./scripts/ts-transform.mjs --test tests/settings-card-state.spec.mjs tests/contract-consistency.spec.mjs`
 Expected: 新用例失败。
 
-- [ ] **Step 2: 实现状态推导与 Section 标题灰化**
+- [x] **Step 2: 实现状态推导与 Section 标题灰化**
 
 高度值锁只由上述公式决定；不要重新引入 `groupHeightHistory`。Section 标题复用 `.gated` 颜色，不改行内控件实现。
 
-- [ ] **Step 3: 调整高度段 JSX 与文案**
+- [x] **Step 3: 调整高度段 JSX 与文案**
 
 顺序严格为百分比 → 不限制高度 → 范围下拉。范围下拉永远不传 `locked`；百分比先报 unlimited，再报 mode/master；无上限行的描述说明当前锁定原因。
 
-- [ ] **Step 4: 运行完整测试与 typecheck**
+- [x] **Step 4: 运行完整测试与 typecheck**
 
 Run: `pnpm test`
 Expected: PASS（记录总数）。
 Run: `pnpm typecheck`
 Expected: PASS，无旧 `groupHeightHistory` UI 引用。
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add src/client/settings-card-state.ts src/client/settings-card.tsx src/client/locales.ts tests/settings-card-state.spec.mjs tests/contract-consistency.spec.mjs
@@ -195,18 +195,18 @@ git commit -m "feat: 重排高度设置并完善关闭态门控"
 **Interfaces:**
 - Consumes: Task 1–3 的全部行为与测试证据。
 
-- [ ] **Step 1: 更新用户文档与实施状态**
+- [x] **Step 1: 更新用户文档与实施状态**
 
 README 设置表、高度章节、门控总览改为三档与新顺序；能力矩阵记录迁移规则、历史组独立生效和标题灰化。设计标为已实施，不发布版本声明。
 
-- [ ] **Step 2: 全量验证**
+- [x] **Step 2: 全量验证**
 
 Run: `pnpm verify`
 Expected: typecheck/build/test/smoke/CSS isolation 全部通过；CSS 必须与真实异名插件对照，不能只接受无兄弟的 SKIP。
 Run: `pnpm drift -- --upstream "C:\Users\Think\Desktop\项目\deepseek-harness"`
 Expected: 全部上游来源无意外漂移。
 
-- [ ] **Step 3: 可复现构建与格式检查**
+- [x] **Step 3: 可复现构建与格式检查**
 
 ```powershell
 git add lib/
@@ -217,7 +217,7 @@ git diff --check
 
 Expected: 二次构建无差异；无 CRLF/空白错误。
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```powershell
 git add README.md spec/CAPABILITY-MATRIX.md docs/superpowers/specs/2026-11-18-height-scope-design.md docs/superpowers/plans/2026-11-18-height-scope.md lib/

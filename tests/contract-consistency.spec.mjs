@@ -231,14 +231,16 @@ test('两个时机下拉共用同一份选项（思考与工具对称）', () =>
   const source = read('src/client/settings-card.tsx')
   assert.equal(/reasoningTimingOptions/.test(source), false, '不应再有思考专用选项列表')
   assert.equal(/toolTimingOptions/.test(source), false, '不应再有工具专用选项列表')
-  // 卡片现在有六个下拉：操作组三维（时机/条件/手动行）+ 两个行级时机 + 隐藏范围。
-  // 两个行级时机必须共用 timingOptions；组级三维各有自己的取值集合。
-  // 顺序即卡片里的渲染顺序：组级三行在总开关之后，行级两行在其后。
+  // 卡片现在有七个下拉：操作组三维（时机/条件/手动行）+ 两个行级时机 +
+  // 隐藏范围 + 高度应用范围。两个行级时机必须共用 timingOptions；组级三维
+  // 各有自己的取值集合；高度范围用自己的三档列表。
+  // 顺序即卡片里的渲染顺序：组级三行在总开关之后，行级两行在其后，
+  // 隐藏范围在工具组末尾，高度范围在高度组末尾。
   const usages = [...source.matchAll(/options=\{(\w+)\}/g)].map(match => match[1])
   assert.deepEqual(usages, [
     'groupTimingOptions', 'groupConditionOptions', 'manualRowPolicyOptions',
-    'timingOptions', 'timingOptions', 'scopeOptions',
-  ], '组级三维用共享枚举生成的三个列表；两个行级时机共用 timingOptions；隐藏范围用自己的 scopeOptions')
+    'timingOptions', 'timingOptions', 'scopeOptions', 'heightModeOptions',
+  ], '组级三维用共享枚举生成的三个列表；两个行级时机共用 timingOptions；隐藏范围用 scopeOptions；高度范围用 heightModeOptions')
 })
 
 // ── 操作组三维收起（group + always + collapse）──────────────────────────
@@ -477,6 +479,72 @@ test('行级 group 时机文案澄清为「所属操作组结束时」', async (
   assert.equal(zh.timingGroup, '所属操作组结束时')
   assert.match(en.timingGroup, /process group/i, '英文必须同义，且仍指操作组')
   assert.match(en.timingGroup, /end/i, '英文必须表达「结束时」')
+})
+
+// ── 高度应用范围三档（替换旧「历史轮次也应用」布尔）─────────────────────
+
+test('高度三档下拉来自共享枚举，标签键覆盖全部取值', async () => {
+  // 顺序与取值必须来自 `GROUP_HEIGHT_MODES`；另写一份顺序会与 Host 存的枚举漂移。
+  const card = read('src/client/settings-card.tsx')
+  assert.match(card, /GROUP_HEIGHT_MODES\.map\(/,
+    '卡片必须用共享的 GROUP_HEIGHT_MODES 生成范围选项，不得另写一份顺序')
+  for (const [mode, key] of [
+    ['off', 'heightModeOff'],
+    ['auto-expand', 'heightModeAutoExpand'],
+    ['all', 'heightModeAll'],
+  ]) {
+    const quoted = mode.includes('-') ? `'${mode}'` : mode
+    assert.match(card, new RegExp(`${quoted}:\\s*'${key}'`),
+      `高度范围 ${mode} 缺少标签键 ${key}`)
+  }
+  const { zh, en } = await import('../src/client/locales.ts')
+  for (const key of [
+    'heightModeTitle', 'heightModeDesc',
+    'heightModeOff', 'heightModeAutoExpand', 'heightModeAll',
+    'gatedByHeightModeOff', 'gatedByHeightModeAutoExpand',
+  ]) {
+    assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, `zh 缺 ${key}`)
+    assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, `en 缺 ${key}`)
+  }
+})
+
+test('旧「历史轮次也应用」文案键已删除，不保留死键假绿', async () => {
+  // 三档范围下拉取代了旧布尔开关；旧键留着会让「键存在」的测试继续通过，
+  // 而界面上根本没有那一行。Task 1 审查路由要求同步到新键。
+  const { zh, en } = await import('../src/client/locales.ts')
+  for (const key of ['heightHistoryTitle', 'heightHistoryDesc', 'heightIdle']) {
+    assert.equal(Object.hasOwn(zh, key), false, `zh 不应再保留死键 ${key}`)
+    assert.equal(Object.hasOwn(en, key), false, `en 不应再保留死键 ${key}`)
+  }
+  const card = read('src/client/settings-card.tsx')
+  assert.equal(/heightHistoryTitle|heightHistoryDesc|heightIdle/.test(card), false,
+    '设置卡片不得再引用旧高度文案键')
+})
+
+test('设置页不再读取旧 groupHeightHistory，范围写入口用字段常量', () => {
+  // 旧布尔只允许存在于 Host schema 与迁移读取层；UI 读到它就是第二数据源。
+  for (const file of [
+    'src/client/settings-card.tsx',
+    'src/client/settings-card-state.ts',
+  ]) {
+    assert.equal(/groupHeightHistory/.test(read(file)), false,
+      `${file} 不得再读取旧 groupHeightHistory`)
+    assert.equal(/GROUP_HEIGHT_HISTORY_FIELD/.test(read(file)), false,
+      `${file} 不得再使用旧字段常量`)
+  }
+  const card = read('src/client/settings-card.tsx')
+  assert.match(card, /setAutoExpandSetting\(\s*GROUP_HEIGHT_MODE_FIELD\s*,/,
+    '范围下拉的写入口必须是 GROUP_HEIGHT_MODE_FIELD')
+  assert.match(clientSettings, /GROUP_HEIGHT_MODE_FIELD\s*=\s*'groupHeightMode'/)
+})
+
+test('无上限描述不再说「下面的百分比」（百分比已排到它上面）', async () => {
+  // 顺序调整后旧文案会指错方向：百分比现在在无上限开关**之前**。
+  const { zh, en } = await import('../src/client/locales.ts')
+  assert.equal(/下面的百分比/.test(zh.heightUnlimitedDesc), false,
+    `zh.heightUnlimitedDesc 不得再说「下面的百分比」：${zh.heightUnlimitedDesc}`)
+  assert.equal(/percentage below/i.test(en.heightUnlimitedDesc), false,
+    `en.heightUnlimitedDesc 不得再说 "percentage below"：${en.heightUnlimitedDesc}`)
 })
 
 // ── P9：查看按钮的隐藏范围 ──────────────────────────────────────────────

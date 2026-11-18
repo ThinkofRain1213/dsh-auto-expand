@@ -1,8 +1,8 @@
 /**
- * 设置卡片十二行的状态推导：四个开关 + 五个下拉 + 高度三行。
+ * 设置卡片十二行的状态推导：四个开关 + 六个下拉 + 高度值两行。
  *
  * 具体为：操作组（1 开关 + 组级收起三维 3 下拉）、思考（1 开关 + 1 下拉）、
- * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、高度（1 开关 + 1 数字 + 1 开关）。
+ * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、高度（1 数字 + 1 开关 + 1 范围下拉）。
  *
  * 单独成模块的理由与 `settings-write.ts` / `scroll-align.ts` 相同：这是有分支的
  * 判定逻辑，必须能被直接断言。设置卡片的 DOM 渲染需要 React 与 slot 运行时，
@@ -17,8 +17,12 @@
  * 再往下一层：**某个开关关闭时，该层的收起时机也不生效**——没有自动展开，
  * 就没有「什么时候收起」可言。所以时机行比开关行多一道门控，而且需要知道
  * **被谁锁住**，描述里才好点名那个开关。
+ *
+ * 高度段的门控不同：高度值只由**应用范围**决定（`off` 或
+ * `auto-expand + 总开关关闭` 时无意义），而范围下拉本身**永远可用**。
  */
 
+import type { GroupHeightMode } from './group-height.ts'
 import type {
   GroupCollapseCondition, GroupCollapseTiming,
 } from '../shared/group-collapse.ts'
@@ -28,10 +32,10 @@ export interface SwitchValues {
   readonly groupAutoExpand: boolean
   readonly reasoningAutoExpand: boolean
   readonly toolAutoExpand: boolean
-  /** 高度第一行：是否**不限制**高度。**永不被锁。** */
+  /** 高度值：是否**不限制**高度。 */
   readonly groupHeightUnlimited: boolean
-  /** 高度第三行：历史轮次是否也应用。 */
-  readonly groupHeightHistory: boolean
+  /** 高度的应用范围：`off | auto-expand | all`（顺序即设置页下拉顺序）。 */
+  readonly groupHeightMode: GroupHeightMode
 }
 
 /**
@@ -95,24 +99,26 @@ export interface SelectRowState {
  * 与 {@link SelectRowState} 同形，但单独命名：数字行的控件是 `<input>` 而不是
  * 下拉，将来若两者的锁定规则分化，名字已经分开了。
  *
- * `unlimited` 是高度百分比框唯一的锁定来源：无上限时那个数字没有意义。
+ * `unlimited` 是高度百分比框最直接的锁定来源：无上限时那个数字没有意义。
+ * `mode` 是第二来源：应用范围本身没有生效窗口时，高度值同样无意义。
+ * **`unlimited` 优先于 `mode`**——两个原因同时成立时，先报「百分比本来就不
+ * 生效」这个更直接的原因。
  */
 export interface NumberRowState {
   readonly locked: boolean
-  readonly gate: 'none' | 'unlimited'
+  readonly gate: 'none' | 'unlimited' | 'mode'
 }
 
 /**
  * 被门控的**开关行**：既带值（`checked`）又带锁定原因。
  *
- * `SwitchRowState` 只有 `locked` 没有 `gate`，而高度第三行需要知道「被谁锁」；
- * `SelectRowState` 有 `gate` 却没有 `checked`，而且是下拉的语义。
- * 两者都不合适，因此单独一个类型。
+ * 高度第一行（「不限制高度」）只在应用范围没有生效窗口时被锁；它自己的值
+ * 不构成锁定原因，所以 `gate` 只有 `none | mode`。
  */
 export interface GatedSwitchRowState {
   readonly checked: boolean
   readonly locked: boolean
-  readonly gate: 'none'
+  readonly gate: 'none' | 'mode'
 }
 
 /** 整张卡片的十二行状态。 */
@@ -149,37 +155,52 @@ export interface SettingsCardState {
    */
   readonly inspectScopeIdle: 'none' | 'workGroup' | 'own'
   /**
-   * 高度第一行（开关「不限制高度」）。**永不锁死**，与操作组开关同级。
+   * 高度第一行（开关「不限制高度」）。
    *
-   * 它是高度这一组里唯一能独立决策的控件，因此没有任何上层控制者。
+   * 应用范围没有生效窗口时（`off`，或 `auto-expand` + 总开关关闭）被锁；
+   * 锁定时保留 `checked` 原值。范围下拉始终可用，用户可先改范围再回来拨它。
    */
-  readonly heightUnlimited: SwitchRowState
-  /** 高度第二行（百分比输入框），**只被「不限制高度」锁**。 */
+  readonly heightUnlimited: GatedSwitchRowState
+  /**
+   * 高度第二行（百分比输入框）：**只被高度本身锁**。
+   *
+   * 先看「不限制高度」（`unlimited`），再看应用范围（`mode`）；
+   * 两者都不成立时才可操作。
+   */
   readonly heightPercent: NumberRowState
   /**
-   * 高度第三行（**开关**，不是下拉）。**不受任何门控。**
+   * 高度第三行（下拉「自定义高度应用范围」）。**永不锁定。**
    *
-   * 用 {@link GatedSwitchRowState} 而不是 `SelectRowState`：后者是下拉行的类型，
-   * 用在开关上会让后来者以为这一行是下拉。`checked` 也在这里给出，
-   * 避免「值从 settings 取、状态从这里取」的双来源。
-   *
-   * `gate` 恒为 `'none'`：它表达的是「高度设置的应用范围」，与「高度值是多少」
-   * 正交 —— 无论用户选了百分比还是无上限，都可以决定是否延伸到历史组。
+   * 它是高度这一组里唯一能独立决策的控件：范围决定高度值是否有意义，
+   * 所以范围本身不能被高度值或总开关锁住。
    */
-  readonly heightHistory: GatedSwitchRowState
+  readonly heightMode: SelectRowState
   /**
-   * 「操作组自动展开」关闭时，高度设置**可编辑但不生效**。
+   * 高度值（百分比与「不限制高度」）是否因应用范围而失去意义。
    *
-   * 这不是门控——行照样能操作，只是说明文案要点名原因。与
-   * `inspectScopeIdle` 是同一套做法：不锁行，只在描述里解释。
+   * 公式：`mode === 'off' || (mode === 'auto-expand' && !groupAutoExpand)`。
+   * `all` 不受总开关限制，因此永远为假——这正是「关闭总开关后仍可对
+   * 历史组应用高度」的设置页表达。
    */
-  readonly groupHeightIdle: boolean
+  readonly heightValuesLocked: boolean
+  /**
+   * 高度值被范围锁住的具体原因；决定描述里点哪一种场景。
+   *
+   * - `none`：未锁；
+   * - `mode-off`：范围 = 关闭自定义高度；
+   * - `mode-auto-expand`：范围 = 仅自动展开，但总开关关闭，没有生效窗口。
+   *
+   * 与 `heightPercent.gate` 的分工：后者回答「按钮灰不灰」（且先报
+   * `unlimited`），这里回答「为什么灰」——两个原因都指向范围时，
+   * 文案必须区分「你关掉了范围」与「范围依赖的总开关关了」。
+   */
+  readonly heightValueLockReason: 'none' | 'mode-off' | 'mode-auto-expand'
 }
 
 /**
  * 推导十二行的渲染状态。
  *
- * 六条规则：
+ * 七条规则：
  *
  *  1. **操作组开关永不被锁**。它是这组设置里唯一能独立决策的一层；
  *  2. **操作组关闭 → 思考/工具开关被锁**。它们确实不会生效；
@@ -190,10 +211,13 @@ export interface SettingsCardState {
  *     （`no-manual-rows`）。原因按上层优先上报，见 §7.2；
  *  5. **组级三维不读取思考/工具开关**：即使某类行的自动展开关闭，用户仍可能
  *     手动打开它，条件与策略依然有意义；
- *  6. **锁住时保留原值，不强制改写**。开关行的 `checked` 原样透出；下拉行
+ *  6. **高度值只由应用范围锁**：`off`，或 `auto-expand` 且总开关关闭时，
+ *     百分比与「不限制高度」都无意义；`all` 永远不受总开关限制。**范围下拉
+ *     本身永不锁**——用户要先能改范围，才谈得上让高度值重新生效；
+ *  7. **锁住时保留原值，不强制改写**。开关行的 `checked` 原样透出；下拉行
  *     根本不带值（渲染层直接读设置），所以锁定无从抹掉用户的选择。
  *
- * @param values - 当前设置（开关 + 组级收起前两维）。
+ * @param values - 当前设置（开关 + 组级收起前两维 + 高度应用范围）。
  * @returns 十二行各自的渲染状态。
  */
 export function deriveSettingsCardState(values: SettingsCardValues): SettingsCardState {
@@ -230,6 +254,23 @@ export function deriveSettingsCardState(values: SettingsCardValues): SettingsCar
   const policyGate: SelectGate = conditionGate !== 'none'
     ? conditionGate
     : values.groupCollapseCondition === 'no-manual-rows' ? 'no-manual-rows' : 'none'
+  /**
+   * 高度值的锁定公式（设计文档 §5.2）：
+   * `off` 恒锁；`auto-expand` 只在总开关关闭时锁；`all` 恒不锁。
+   *
+   * 这是**唯一**的判据——不要在这里重新引入旧的应用范围布尔，
+   * 它只属于迁移层（`settings.ts` 的原始读取）。
+   */
+  const heightValuesLocked = values.groupHeightMode === 'off'
+    || (values.groupHeightMode === 'auto-expand' && !values.groupAutoExpand)
+  /**
+   * 高度值被锁的具体场景；文案据此区分「范围被关掉」与「总开关关掉」。
+   * `all` 与 `auto-expand + 总开关开启` 都不会锁，因此不可能落到后两支。
+   */
+  const heightValueLockReason: SettingsCardState['heightValueLockReason'] =
+    values.groupHeightMode === 'off'
+      ? 'mode-off'
+      : heightValuesLocked ? 'mode-auto-expand' : 'none'
   return {
     workGroup: { checked: values.groupAutoExpand, locked: false, gatedText: false },
     // 组级三维：逐级门控，只推导锁状态，不碰设置值。
@@ -258,31 +299,28 @@ export function deriveSettingsCardState(values: SettingsCardValues): SettingsCar
     inspectScopeIdle: !values.groupAutoExpand ? 'workGroup'
       : !values.toolAutoExpand ? 'own'
         : 'none',
-    // 高度第一行（「不限制高度」开关）：高度组里唯一能独立决策的控件，
-    // **永不被锁**——即使大段开关关闭，用户「我想要无上限」的意图仍然有效，
-    // 关掉再打开时应原样回来。强行灰化会让用户以为设置丢了。
-    // 大段关闭时高度确实不生效，但那由 `groupHeightIdle` 用文案说明，不锁行
-    // ——与第六行（隐藏查看按钮）同一套做法。
+    // 高度第一行（「不限制高度」开关）：只在范围没有生效窗口时锁。
+    // `checked` 原样透出——范围从 `off` 改回 `all` 时，用户之前的无上限
+    // 选择应原样回来，不能被锁状态抹掉。
     heightUnlimited: {
       checked: values.groupHeightUnlimited,
-      locked: false,
-      gatedText: false,
+      locked: heightValuesLocked,
+      gate: heightValuesLocked ? 'mode' : 'none',
     },
-    // 百分比输入框**只被「不限制高度」锁**：无上限时那个数字没有意义。
-    // 注意这里**不复用** `timingGate()`：那个函数先看大段开关再看本层，
-    // 而高度行与大段开关的关系是「不锁、只说明」，用它会错误报成 `workGroup`。
+    // 百分比输入框有**两个**锁定来源，按「更直接」优先上报：
+    //   1. 「不限制高度」开启 → 数字本来就不参与计算；
+    //   2. 应用范围没有生效窗口 → 整个高度值都不生效。
+    // 注意这里**不复用** `timingGate()`：它先看大段开关再看本层，
+    // 而高度与大段开关的关系只经由 `auto-expand` 这一档，用它会误报。
     heightPercent: values.groupHeightUnlimited
       ? { locked: true, gate: 'unlimited' }
-      : { locked: false, gate: 'none' },
-    // 历史开关**不受任何门控**：它表达的是「应用范围」，与「高度值是多少」正交。
-    // 无论用户选百分比还是无上限，都可以决定是否延伸到历史组。
-    // `checked` 从这里给出（读 `values.groupHeightHistory`），而不是让渲染层
-    // 直接从 settings 取 —— 那样这一行就有两个数据来源。
-    heightHistory: {
-      checked: values.groupHeightHistory,
-      locked: false,
-      gate: 'none',
-    },
-    groupHeightIdle: !values.groupAutoExpand,
+      : heightValuesLocked
+        ? { locked: true, gate: 'mode' }
+        : { locked: false, gate: 'none' },
+    // 范围下拉**永不锁**：它是高度组里唯一能独立决策的控件，
+    // 也是用户把高度值从锁定状态里救回来的入口。
+    heightMode: { locked: false, gate: 'none' },
+    heightValuesLocked,
+    heightValueLockReason,
   }
 }

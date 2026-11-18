@@ -26,24 +26,29 @@
  *  7 Switch  自动展开工具结果
  *  8 下拉    工具收起时机
  *  9 下拉    隐藏查看按钮
- * 10 Switch  不限制高度
- * 11 数字    展开高度
- * 12 Switch  历史轮次也应用
+ * 10 数字    展开高度（%）
+ * 11 Switch  不限制高度
+ * 12 下拉    自定义高度应用范围
  * ```
  *
  * 同一对象的开关与时机**相邻**，读起来就是「这一层开不开、什么时候收」。
  * 操作组这一组再按「开关 → 何时收 → 什么条件下收 → 收起时怎么处理手动行」
  * 排序，与门控的层级一致，读起来是一条决策链。
+ * 高度组按「先给值 → 是否无上限 → 应用到哪些组」排序：应用范围是这组里
+ * 唯一永远可用的控件，放在最后正是「先看效果、再决定作用域」。
  *
  * ## 门控逐级下推
  *
  * 1. 思考/工具都渲染在 group body **内部**，操作组折叠时不可见 →
- *    操作组开关关闭时，第 5~9 行全部变灰；
+ *    操作组开关关闭时，第 5~9 行全部变灰，两个分组标题也一并灰化（`.gated`）；
  * 2. 没有自动展开就没有「什么时候收起」→ 某层开关关闭时，它自己的时机行
  *    也变灰，并在描述里点名控制者；
  * 3. 组级三维逐级门控（设计文档 §7.2）：总开关关闭 → 第 2~4 行全锁；
  *    时机为「不自动收起」→ 条件与手动行处理锁；条件为「仅在没有手动展开
- *    行时」→ 手动行处理锁。锁定只禁止输入，行内始终显示设置里的原值。
+ *    行时」→ 手动行处理锁。锁定只禁止输入，行内始终显示设置里的原值；
+ * 4. 高度值只由应用范围锁：`off`，或 `auto-expand` 且总开关关闭时，百分比
+ *    与「不限制高度」都变灰；`all` 永远不受总开关限制。**范围下拉始终可用**，
+ *    高度分组标题也不因总开关灰化——这一组永远还有有效设置。
  *
  * 不把依赖关系显示出来，UI 就在撒谎——用户会反复拨弄一个毫无反应的控件。
  */
@@ -57,13 +62,16 @@ import type {} from './contract/slot-declarations.ts'
 import {
   GROUP_AUTO_EXPAND_FIELD,
   GROUP_COLLAPSE_CONDITION_FIELD, GROUP_COLLAPSE_TIMING_FIELD, GROUP_MANUAL_ROW_POLICY_FIELD,
-  GROUP_HEIGHT_UNLIMITED_FIELD, GROUP_HEIGHT_HISTORY_FIELD, GROUP_HEIGHT_PERCENT_FIELD,
+  GROUP_HEIGHT_MODE_FIELD,
+  GROUP_HEIGHT_UNLIMITED_FIELD, GROUP_HEIGHT_PERCENT_FIELD,
   INSPECT_BUTTON_HIDE_SCOPE_FIELD,
   REASONING_AUTO_EXPAND_FIELD, REASONING_COLLAPSE_TIMING_FIELD,
   TOOL_AUTO_EXPAND_FIELD, TOOL_COLLAPSE_TIMING_FIELD,
   setAutoExpandSetting, useAutoExpandSettings,
 } from './settings.ts'
-import { DEFAULT_GROUP_HEIGHT_PERCENT } from './group-height.ts'
+import {
+  DEFAULT_GROUP_HEIGHT_PERCENT, GROUP_HEIGHT_MODES, type GroupHeightMode,
+} from './group-height.ts'
 import { deriveSettingsCardState, type SelectRowState } from './settings-card-state.ts'
 import { COLLAPSE_TIMINGS, type CollapseTiming } from './collapse-timing.ts'
 import { INSPECT_BUTTON_HIDE_SCOPES, type InspectButtonHideScope } from './inspect-button-scope.ts'
@@ -111,6 +119,13 @@ const GROUP_CONDITION_LABEL_KEYS: Record<GroupCollapseCondition, SettingsKey> = 
 const MANUAL_ROW_POLICY_LABEL_KEYS: Record<GroupManualRowPolicy, SettingsKey> = {
   collapse: 'manualRowPolicyCollapse',
   preserve: 'manualRowPolicyPreserve',
+}
+
+/** 高度应用范围的文案键（顺序由 `GROUP_HEIGHT_MODES` 决定）。 */
+const HEIGHT_MODE_LABEL_KEYS: Record<GroupHeightMode, SettingsKey> = {
+  off: 'heightModeOff',
+  'auto-expand': 'heightModeAutoExpand',
+  all: 'heightModeAll',
 }
 
 /**
@@ -409,7 +424,7 @@ function NumberRow({
  * @param props - 分组标题、`aria-labelledby` 的锚点 id、是否在顶部画分隔线、组内各行。
  * @returns 一个分节（可能带前置分隔线）。
  */
-function Section({ id, title, divider, children }: {
+function Section({ id, title, divider, gated = false, children }: {
   readonly id: string
   readonly title: string
   /**
@@ -424,13 +439,22 @@ function Section({ id, title, divider, children }: {
    * 改结构时要一并检查。
    */
   readonly divider: boolean
+  /**
+   * 本组是否已无有效设置：只给 `<h3>` 追加 `.gated`，**不动 section 结构**。
+   *
+   * 标题灰化表达「这一组整体不生效」，但组内控件的锁定仍由各行自己决定——
+   * 例如工具组总开关关闭时标题灰化，「隐藏查看按钮」那一行却依然可操作。
+   * 把整个 section 包进灰化容器会把那些独立设置一起压暗，那是在撒谎。
+   * 高度组则**永远不灰化**：应用范围下拉始终有意义。
+   */
+  readonly gated?: boolean
   readonly children: ReactNode
 }) {
   return (
     <>
       {divider && <div className={css.rule} role="presentation" />}
       <section className={css.section} aria-labelledby={id}>
-        <h3 className={css.heading} id={id}>{title}</h3>
+        <h3 className={gated ? `${css.heading} ${css.gated}` : css.heading} id={id}>{title}</h3>
         {children}
       </section>
     </>
@@ -496,6 +520,28 @@ export function SettingsCard({ t }: SettingsCardProps) {
   const manualRowPolicyOptions = GROUP_MANUAL_ROW_POLICIES.map(id => ({
     id, label: t(MANUAL_ROW_POLICY_LABEL_KEYS[id]),
   }))
+  /** 高度应用范围选项；顺序即 `GROUP_HEIGHT_MODES`（off → auto-expand → all）。 */
+  const heightModeOptions = GROUP_HEIGHT_MODES.map(id => ({
+    id, label: t(HEIGHT_MODE_LABEL_KEYS[id]),
+  }))
+  /**
+   * 高度值被应用范围锁住时的说明。
+   *
+   * 两种场景必须分开说：用户自己把范围关掉了，和范围依赖的总开关关了。
+   * 同一句「高度值不生效」会让第二种场景的用户找不到原因。
+   */
+  const heightValueLockText = state.heightValueLockReason === 'mode-off'
+    ? t('gatedByHeightModeOff' as SettingsKey)
+    : state.heightValueLockReason === 'mode-auto-expand'
+      ? t('gatedByHeightModeAutoExpand' as SettingsKey)
+      : ''
+  /**
+   * 百分比框被锁时的说明：先报「不限制高度」（更直接），再报应用范围。
+   * 与 `state.heightPercent.gate` 的优先级严格一致。
+   */
+  const heightPercentLockText = state.heightPercent.gate === 'unlimited'
+    ? t('gatedByHeightUnlimited' as SettingsKey)
+    : heightValueLockText
   return (
     <div className={css.stack}>
       <Section id={`${sectionId}-workgroup`} title={t('groupWorkGroup' as SettingsKey)} divider={false}>
@@ -547,7 +593,12 @@ export function SettingsCard({ t }: SettingsCardProps) {
         />
       </Section>
 
-      <Section id={`${sectionId}-reasoning`} title={t('groupReasoning' as SettingsKey)} divider>
+      <Section
+        id={`${sectionId}-reasoning`}
+        title={t('groupReasoning' as SettingsKey)}
+        divider
+        gated={state.reasoning.locked}
+      >
         <SwitchRow
           title={t('reasoningTitle' as SettingsKey)}
           description={state.reasoning.gatedText ? gatedByWorkGroup : t('reasoningDesc' as SettingsKey)}
@@ -569,7 +620,12 @@ export function SettingsCard({ t }: SettingsCardProps) {
         />
       </Section>
 
-      <Section id={`${sectionId}-tool`} title={t('groupTool' as SettingsKey)} divider>
+      <Section
+        id={`${sectionId}-tool`}
+        title={t('groupTool' as SettingsKey)}
+        divider
+        gated={state.tool.locked}
+      >
         <SwitchRow
           title={t('toolTitle' as SettingsKey)}
           description={state.tool.gatedText ? gatedByWorkGroup : t('toolDesc' as SettingsKey)}
@@ -600,29 +656,18 @@ export function SettingsCard({ t }: SettingsCardProps) {
         />
       </Section>
 
+      {/* 高度组**不因总开关灰化**：应用范围下拉始终有意义，所以标题保持原色。 */}
       <Section id={`${sectionId}-height`} title={t('groupHeight' as SettingsKey)} divider>
-        {/* 「不限制高度」永不锁死（高度组里唯一能独立决策的控件）；大段开关关闭时
-            它仍可编辑，只是用描述说明「暂不生效」——与第六行同一套做法。 */}
-        <SwitchRow
-          title={t('heightUnlimitedTitle' as SettingsKey)}
-          description={state.groupHeightIdle
-            ? t('heightIdle' as SettingsKey)
-            : t('heightUnlimitedDesc' as SettingsKey)}
-          checked={state.heightUnlimited.checked}
-          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_UNLIMITED_FIELD, next) }}
-        />
-        {/* 后两项与上面的开关一样**各自独占整行**——不再两列并排。
-            三行因此与卡片其它行完全同构（横向开关行 + 纵向字段行），
-            间距也统一走 `.row` / 官方字段各自的 `padding: 12px 0`。
-
-            百分比框**只被「不限制高度」锁**：无上限时那个数字没有意义。
-            历史开关**不受任何门控**——它表达应用范围，与高度值正交。 */}
+        {/* 顺序严格为「百分比 → 不限制高度 → 应用范围」：先给值，再决定是否
+            无上限，最后决定这套值应用到哪些组。三行各自独占整行，与卡片其它行
+            同构（纵向字段行 / 横向开关行 / 下拉行），间距统一走 `.row` 与官方
+            字段的 `padding: 12px 0`。 */}
         <NumberRow
           title={t('heightPercentTitle' as SettingsKey)}
           fieldId={`${sectionId}-height-percent`}
-          description={state.heightPercent.gate === 'unlimited'
-            ? t('gatedByHeightUnlimited' as SettingsKey)
-            : t('heightPercentDesc' as SettingsKey)}
+          description={state.heightPercent.gate === 'none'
+            ? t('heightPercentDesc' as SettingsKey)
+            : heightPercentLockText}
           value={settings.groupHeightPercent}
           warning={t('heightPercentTooSmall' as SettingsKey)}
           notNumberLabel={t('heightPercentNotNumber' as SettingsKey)}
@@ -631,14 +676,31 @@ export function SettingsCard({ t }: SettingsCardProps) {
           resetLabel={t('heightReset' as SettingsKey)}
           onCommit={next => { void setAutoExpandSetting(GROUP_HEIGHT_PERCENT_FIELD, next) }}
           {...state.heightPercent.locked
-            ? { locked: { hint: t('gatedByHeightUnlimited' as SettingsKey) } }
+            ? { locked: { hint: heightPercentLockText } }
             : {}}
         />
+        {/* 「不限制高度」只在应用范围没有生效窗口时锁：锁定时保留 checked
+            原值，用户改回 `all` 后之前的选择应原样回来。 */}
         <SwitchRow
-          title={t('heightHistoryTitle' as SettingsKey)}
-          description={t('heightHistoryDesc' as SettingsKey)}
-          checked={state.heightHistory.checked}
-          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_HISTORY_FIELD, next) }}
+          title={t('heightUnlimitedTitle' as SettingsKey)}
+          description={state.heightUnlimited.locked
+            ? heightValueLockText
+            : t('heightUnlimitedDesc' as SettingsKey)}
+          checked={state.heightUnlimited.checked}
+          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_UNLIMITED_FIELD, next) }}
+          {...state.heightUnlimited.locked
+            ? { locked: { hint: heightValueLockText } }
+            : {}}
+        />
+        {/* 应用范围：**永不传 locked**。它是高度组里唯一能独立决策的控件，
+            也是用户把上面两行从锁定状态里救回来的入口。
+            选项顺序来自 `GROUP_HEIGHT_MODES`（off → auto-expand → all）。 */}
+        <SelectRow
+          title={t('heightModeTitle' as SettingsKey)}
+          description={t('heightModeDesc' as SettingsKey)}
+          value={settings.groupHeightMode}
+          options={heightModeOptions}
+          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_MODE_FIELD, next) }}
         />
       </Section>
     </div>

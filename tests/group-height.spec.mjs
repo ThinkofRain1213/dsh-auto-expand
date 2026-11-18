@@ -202,8 +202,10 @@ test('高度文案键在中英两套里都存在且非空', async () => {
     'heightUnlimitedTitle', 'heightUnlimitedDesc',
     'heightPercentTitle', 'heightPercentDesc',
     'heightPercentTooSmall', 'heightOverridden', 'heightReset',
-    'heightHistoryTitle', 'heightHistoryDesc',
-    'gatedByHeightUnlimited', 'heightIdle',
+    'heightModeTitle', 'heightModeDesc',
+    'heightModeOff', 'heightModeAutoExpand', 'heightModeAll',
+    'gatedByHeightUnlimited',
+    'gatedByHeightModeOff', 'gatedByHeightModeAutoExpand',
   ]
   for (const key of keys) {
     assert.ok(typeof zh[key] === 'string' && zh[key].length > 0, `zh 缺 ${key}`)

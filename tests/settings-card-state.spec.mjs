@@ -9,26 +9,30 @@
  * 第三条尤其要防：大段开关是这组设置里唯一能独立决策的一层。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
 import { deriveSettingsCardState } from '../src/client/settings-card-state.ts'
 
 /**
  * 构造一组设置值。
  *
- * 前三个是位置参数（既有 18 个用例都这么用）；高度两项用可选的第四参数给出，
- * 默认关闭；三维收起用可选的第五参数给出，默认 `group + always`
- * ——与用户指定的默认组合一致，因此既有用例无需改动。
+ * 前三个是位置参数（既有用例都这么用）；高度两项用可选的第四参数给出，
+ * 默认 `auto-expand` + 有上限；三维收起用可选的第五参数给出，默认
+ * `group + always`——与用户指定的默认组合一致，因此既有用例无需改动。
  * @param {boolean} groupAutoExpand - 大段开关。
  * @param {boolean} reasoningAutoExpand - 思考行开关。
  * @param {boolean} toolAutoExpand - 工具行开关；默认与思考行同开。
- * @param {object} [height] - 高度两项；省略时为 `{ unlimited: false, history: false }`。
+ * @param {object} [height] - 高度两项；省略时为
+ *   `{ unlimited: false, mode: 'auto-expand' }`。
  * @param {object} [groupCollapse] - 收起时机与条件；省略时为
  *   `{ timing: 'group', condition: 'always' }`。手动行策略无值可读——门控只
  *   取决于前两项，行内值由渲染层直接读设置。
  * @returns {object} 七个设置值（不含手动行策略）。
  */
 function values(groupAutoExpand, reasoningAutoExpand, toolAutoExpand = true,
-  height = { unlimited: false, history: false },
+  height = { unlimited: false, mode: 'auto-expand' },
   groupCollapse = { timing: 'group', condition: 'always' }) {
   return {
     groupAutoExpand,
@@ -37,7 +41,7 @@ function values(groupAutoExpand, reasoningAutoExpand, toolAutoExpand = true,
     reasoningAutoExpand,
     toolAutoExpand,
     groupHeightUnlimited: height.unlimited,
-    groupHeightHistory: height.history,
+    groupHeightMode: height.mode,
   }
 }
 
@@ -211,63 +215,200 @@ test('隐藏范围：思考开关不影响 idle', () => {
     '思考开关与工具的运行状态无关')
 })
 
-// ── 高度三行 ────────────────────────────────────────────────────────────
+// ── 高度三行：百分比 → 不限制高度 → 应用范围 ─────────────────────────────
+//
+// 门控表（设计文档 §5.2）：
+//  - 范围 = `off` → 百分比与「不限制高度」都锁，范围下拉可操作；
+//  - 范围 = `auto-expand` + 总开关关闭 → 同上；总开关开启 → 都不锁；
+//  - 范围 = `all` → 无论总开关都只按「不限制高度」规则锁百分比；
+//  - 「不限制高度」开启 → 百分比锁，且该原因优先于范围锁。
 
-test('「不限制高度」永不被锁：与大段开关无关', () => {
+test('高度值锁定公式：off 恒锁，auto-expand 看总开关，all 恒不锁', () => {
   for (const groupAutoExpand of [true, false]) {
-    const state = deriveSettingsCardState(values(groupAutoExpand, true, true,
-      { unlimited: true, history: false }))
-    assert.equal(state.heightUnlimited.locked, false,
-      `groupAutoExpand=${groupAutoExpand} 时高度第一行不应被锁`)
-  }
-})
-
-test('「不限制高度」开启：百分比框被 unlimited 锁住', () => {
-  const state = deriveSettingsCardState(values(true, true, true,
-    { unlimited: true, history: false }))
-  assert.equal(state.heightPercent.locked, true)
-  assert.equal(state.heightPercent.gate, 'unlimited')
-})
-
-test('「不限制高度」关闭：百分比框解锁', () => {
-  const state = deriveSettingsCardState(values(true, true, true,
-    { unlimited: false, history: false }))
-  assert.equal(state.heightPercent.locked, false)
-  assert.equal(state.heightPercent.gate, 'none')
-})
-
-test('历史开关不受任何门控：无论是否不限制都可操作', () => {
-  for (const unlimited of [true, false]) {
-    for (const groupAutoExpand of [true, false]) {
+    for (const mode of ['off', 'auto-expand', 'all']) {
       const state = deriveSettingsCardState(values(groupAutoExpand, true, true,
-        { unlimited, history: false }))
-      assert.equal(state.heightHistory.locked, false,
-        `unlimited=${unlimited} groupAutoExpand=${groupAutoExpand} 时历史开关不应被锁`)
-      assert.equal(state.heightHistory.gate, 'none')
+        { unlimited: false, mode }))
+      const expected = mode === 'off' || (mode === 'auto-expand' && !groupAutoExpand)
+      const label = `mode=${mode} groupAutoExpand=${groupAutoExpand}`
+      assert.equal(state.heightValuesLocked, expected, `${label}：高度值锁定公式错误`)
+      assert.equal(state.heightUnlimited.locked, expected, `${label}：「不限制高度」锁状态错误`)
+      assert.equal(state.heightUnlimited.gate, expected ? 'mode' : 'none',
+        `${label}：「不限制高度」锁定原因错误`)
+      assert.equal(state.heightPercent.locked, expected, `${label}：百分比框锁状态错误`)
+      assert.equal(state.heightPercent.gate, expected ? 'mode' : 'none',
+        `${label}：百分比锁定原因错误`)
     }
   }
 })
 
-test('大段自动展开关闭时高度设置标记为不生效，但行不锁', () => {
+test("'off'：百分比与无上限都锁，范围下拉常开", () => {
+  for (const groupAutoExpand of [true, false]) {
+    const state = deriveSettingsCardState(values(groupAutoExpand, true, true,
+      { unlimited: false, mode: 'off' }))
+    assert.equal(state.heightUnlimited.locked, true, '关闭自定义高度时无上限开关无意义')
+    assert.equal(state.heightPercent.gate, 'mode')
+    assert.equal(state.heightMode.locked, false, '范围下拉必须始终可用，用户先选范围再配值')
+    assert.equal(state.heightMode.gate, 'none')
+  }
+})
+
+test("'auto-expand' + 总开关关闭：两项都锁；总开关开启：全部解锁", () => {
+  const masterOff = deriveSettingsCardState(values(false, true, true,
+    { unlimited: false, mode: 'auto-expand' }))
+  assert.equal(masterOff.heightValuesLocked, true)
+  assert.equal(masterOff.heightUnlimited.locked, true)
+  assert.equal(masterOff.heightPercent.gate, 'mode')
+  assert.equal(masterOff.heightMode.locked, false)
+
+  const masterOn = deriveSettingsCardState(values(true, true, true,
+    { unlimited: false, mode: 'auto-expand' }))
+  assert.equal(masterOn.heightValuesLocked, false)
+  assert.equal(masterOn.heightUnlimited.locked, false)
+  assert.equal(masterOn.heightPercent.gate, 'none')
+  assert.equal(masterOn.heightMode.locked, false)
+})
+
+test("'all'：总开关开或关都不锁高度值", () => {
+  for (const groupAutoExpand of [true, false]) {
+    const state = deriveSettingsCardState(values(groupAutoExpand, true, true,
+      { unlimited: false, mode: 'all' }))
+    assert.equal(state.heightValuesLocked, false, '`all` 不受自动展开总开关限制')
+    assert.equal(state.heightUnlimited.locked, false)
+    assert.equal(state.heightPercent.gate, 'none')
+    assert.equal(state.heightMode.locked, false)
+  }
+})
+
+test('unlimited 锁优先于 mode 锁：范围关闭时百分比仍报 unlimited', () => {
   const state = deriveSettingsCardState(values(false, true, true,
-    { unlimited: false, history: false }))
-  assert.equal(state.groupHeightIdle, true, '应标记不生效')
-  assert.equal(state.heightUnlimited.locked, false, '行仍可操作')
-  assert.equal(state.heightPercent.locked, false, '百分比框不被大段开关锁')
+    { unlimited: true, mode: 'off' }))
+  assert.equal(state.heightValuesLocked, true)
+  assert.equal(state.heightUnlimited.locked, true, '无上限开关被范围锁住')
+  assert.equal(state.heightUnlimited.checked, true, '锁住时保留用户的 true')
+  assert.equal(state.heightPercent.gate, 'unlimited',
+    '两个原因同时成立时先报最直接的那个：百分比本来就不生效')
 })
 
-test('大段开且非无上限：高度设置生效', () => {
-  const state = deriveSettingsCardState(values(true, true, true,
-    { unlimited: false, history: false }))
-  assert.equal(state.groupHeightIdle, false)
+test("'all' + unlimited=true：仅百分比锁，无上限与范围都可操作", () => {
+  const state = deriveSettingsCardState(values(false, true, true,
+    { unlimited: true, mode: 'all' }))
+  assert.equal(state.heightValuesLocked, false)
+  assert.equal(state.heightUnlimited.locked, false)
+  assert.equal(state.heightUnlimited.checked, true)
+  assert.equal(state.heightPercent.locked, true)
+  assert.equal(state.heightPercent.gate, 'unlimited')
+  assert.equal(state.heightMode.locked, false)
 })
 
-test('高度历史开关的 checked 来自状态推导，不是直接读设置', () => {
-  const off = deriveSettingsCardState(values(true, true, true, { unlimited: false, history: false }))
-  assert.equal(off.heightHistory.checked, false)
-  const on = deriveSettingsCardState(values(true, true, true, { unlimited: false, history: true }))
-  assert.equal(on.heightHistory.checked, true,
-    '若渲染层直接从 settings 取值，这个字段就成了悬空数据源')
+test('锁定不修改 checked / value，也不修改入参', () => {
+  const input = values(false, true, true, { unlimited: true, mode: 'off' })
+  const before = JSON.stringify(input)
+  const state = deriveSettingsCardState(input)
+  assert.equal(state.heightUnlimited.checked, true, '锁定只禁止输入，不得把值改成 false')
+  assert.equal('value' in state.heightPercent, false,
+    '百分比状态不带值：锁定不可能抹掉用户的选择')
+  assert.equal(JSON.stringify(input), before, '状态推导不得修改入参')
+})
+
+test('高度值锁定原因能区分 off 与 auto-expand 无窗口', () => {
+  assert.equal(deriveSettingsCardState(values(false, true, true,
+    { unlimited: false, mode: 'off' })).heightValueLockReason, 'mode-off')
+  assert.equal(deriveSettingsCardState(values(false, true, true,
+    { unlimited: false, mode: 'auto-expand' })).heightValueLockReason, 'mode-auto-expand')
+  assert.equal(deriveSettingsCardState(values(true, true, true,
+    { unlimited: false, mode: 'auto-expand' })).heightValueLockReason, 'none')
+  assert.equal(deriveSettingsCardState(values(false, true, true,
+    { unlimited: false, mode: 'all' })).heightValueLockReason, 'none')
+})
+
+// ── 设置卡片结构（源码断言）─────────────────────────────────────────────
+//
+// `settings-card.tsx` 依赖 React 与 slot 运行时，Node 里不能渲染；但「三行
+// 的顺序」与「哪个分组标题灰化」本身就是结构契约，可以直接从源码断言。
+
+/** 设置卡片源码。 */
+const CARD_SOURCE = readFileSync(join(PROJECT_ROOT, 'src/client/settings-card.tsx'), 'utf8')
+
+/**
+ * 取出一个分组的源码片段。
+ *
+ * 用 `</Section>` 作为终点而不是配对大括号：卡片里没有嵌套 Section，
+ * 这个近似足够且不依赖格式化。
+ * @param {string} name - 分组 id 的后缀（`workgroup` / `reasoning` / `tool` / `height`）。
+ * @returns {{ opening: string, body: string }} 开标签与整段源码。
+ */
+function sectionOf(name) {
+  const marker = CARD_SOURCE.indexOf(`-${name}\`}`)
+  assert.notEqual(marker, -1, `找不到 ${name} 分组`)
+  const opening = CARD_SOURCE.lastIndexOf('<Section', marker)
+  const openingEnd = CARD_SOURCE.indexOf('>', opening) + 1
+  const closing = CARD_SOURCE.indexOf('</Section>', marker)
+  assert.ok(opening !== -1 && openingEnd > 0 && closing !== -1, `找不到 ${name} 分组边界`)
+  return {
+    opening: CARD_SOURCE.slice(opening, openingEnd),
+    body: CARD_SOURCE.slice(opening, closing),
+  }
+}
+
+/**
+ * 取出一行设置（从标题到它的 `/>`）的源码。
+ * @param {string} titleKey - 标题文案键。
+ * @returns {string} 该行的源码片段。
+ */
+function rowOf(titleKey) {
+  const start = CARD_SOURCE.indexOf(`t('${titleKey}'`)
+  assert.notEqual(start, -1, `找不到 ${titleKey} 所在的行`)
+  const end = CARD_SOURCE.indexOf('/>', start)
+  assert.ok(end > start, `找不到 ${titleKey} 所在行的结尾`)
+  return CARD_SOURCE.slice(start, end)
+}
+
+test('高度段顺序：百分比 → 不限制高度 → 应用范围', () => {
+  const { body } = sectionOf('height')
+  const percent = body.indexOf("t('heightPercentTitle'")
+  const unlimited = body.indexOf("t('heightUnlimitedTitle'")
+  const mode = body.indexOf("t('heightModeTitle'")
+  assert.ok(percent !== -1 && unlimited !== -1 && mode !== -1,
+    '高度段必须有三行：百分比、无上限、范围')
+  assert.ok(percent < unlimited && unlimited < mode,
+    `顺序必须是百分比 → 不限制高度 → 范围，实际下标 ${percent}/${unlimited}/${mode}`)
+})
+
+test('范围下拉永远不传 locked，且写入用字段常量', () => {
+  const row = rowOf('heightModeTitle')
+  assert.equal(/locked/.test(row), false, '范围下拉始终可用，不得传 locked')
+  assert.match(row, /options=\{heightModeOptions\}/,
+    '范围选项必须来自三档共享枚举生成的 heightModeOptions')
+  assert.match(row, /setAutoExpandSetting\(GROUP_HEIGHT_MODE_FIELD,/,
+    '范围下拉的写入口必须是字段常量 GROUP_HEIGHT_MODE_FIELD')
+})
+
+test('思考/工具分组标题在总开关关闭时灰化，高度标题不灰化', () => {
+  for (const name of ['reasoning', 'tool']) {
+    // 钉死表达式：标题灰化必须与「本组控件是否被总开关锁住」同源，
+    // 传 `gated={false}` 或别的条件都会在这里暴露。
+    assert.match(sectionOf(name).opening,
+      new RegExp(`gated=\\{state\\.${name}\\.locked\\}`),
+      `${name} 分组标题必须在总开关关闭时灰化`)
+  }
+  assert.equal(/\bgated=/.test(sectionOf('height').opening), false,
+    '高度分组始终有可用设置（范围下拉），标题不得整体灰化')
+})
+
+test('Section 只给标题追加 css.gated，不改 section DOM 结构', () => {
+  assert.match(CARD_SOURCE, /gated\?: boolean/,
+    'Section 必须新增可选的 gated 入参')
+  assert.match(CARD_SOURCE, /gated \? `\$\{css\.heading\} \$\{css\.gated\}` : css\.heading/,
+    '灰化只能追加到标题的 class，不得包裹整个 section')
+  assert.match(CARD_SOURCE, /<section className=\{css\.section\} aria-labelledby=\{id\}>/,
+    'section DOM 结构必须保持不变')
+})
+
+test('「隐藏查看按钮」仍不传 locked，current 说明仍由 scopeDescription 生成', () => {
+  const row = rowOf('inspectScopeTitle')
+  assert.equal(/locked/.test(row), false, '查看按钮是独立设置，不得被总开关锁死')
+  assert.match(CARD_SOURCE, /description=\{scopeDescription\(/,
+    'current 档的失效说明必须继续由 scopeDescription 生成')
 })
 
 // ── 操作组三维收起：时机 → 条件 → 手动行处理，逐级门控 ──────────────────

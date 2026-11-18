@@ -12,8 +12,10 @@ import {
 } from '../../shared/group-collapse.ts'
 import { createManualRowRegistry } from '../manual-row-registry.ts'
 
-/** 控制器输入；手动行数量由本组 registry 提供，而不是由调用方重复传入。 */
-export type GroupCollapseControllerInput = Omit<GroupCollapseInput, 'manualOpenCount'>
+/** 控制器输入；手动行数量由本组 registry 提供，body 自动展开另受当前轮窗口约束。 */
+export type GroupCollapseControllerInput = Omit<GroupCollapseInput, 'manualOpenCount'> & {
+  readonly bodyWindowOpen: boolean
+}
 
 /** 单个操作组的完整收起编排状态。 */
 export interface GroupCollapseController {
@@ -45,8 +47,9 @@ export function useGroupCollapseController(
     registry.getSnapshot,
     registry.getSnapshot,
   )
-  const decision = decideGroupCollapse({ ...input, manualOpenCount })
-  const autoOpen = input.groupAutoExpand && !decision.shouldCollapse
+  const { bodyWindowOpen, ...collapseInput } = input
+  const decision = decideGroupCollapse({ ...collapseInput, manualOpenCount })
+  const autoOpen = input.groupAutoExpand && bodyWindowOpen && !decision.shouldCollapse
   const signature = decision.shouldCollapse
     ? `${input.timing}|${input.condition}|${input.manualRowPolicy}`
     : null

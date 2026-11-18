@@ -20,6 +20,7 @@ const DEFAULT_INPUT = {
   groupAutoExpand: true,
   groupClosed: false,
   turnClosed: false,
+  bodyWindowOpen: true,
 }
 
 function RowProbe({ autoOpen, onRender }) {
@@ -79,6 +80,30 @@ function mountFlow(t, initial = {}) {
     setRowOpen(next) { act(() => { currentRow.setOpen(next) }) },
   }
 }
+
+test('never 的组合流程只展开当前轮窗口，历史与未知 presentation 均不自动展开', (t) => {
+  const history = mountFlow(t, {
+    timing: 'never', groupClosed: true, turnClosed: true, bodyWindowOpen: false,
+  })
+  assert.equal(history.value.controller.decision.shouldCollapse, false)
+  assert.equal(history.value.controller.autoOpen, false)
+  assert.equal(history.value.group.open, false)
+
+  const unknown = mountFlow(t, {
+    timing: 'never', groupClosed: true, turnClosed: false, bodyWindowOpen: false,
+  })
+  assert.equal(unknown.value.controller.autoOpen, false)
+  assert.equal(unknown.value.group.open, false)
+
+  for (const timing of ['turn', 'never']) {
+    const current = mountFlow(t, {
+      timing, groupClosed: true, turnClosed: false, bodyWindowOpen: true,
+    })
+    assert.equal(current.value.controller.autoOpen, true, timing)
+    assert.equal(current.value.group.open, true, timing)
+    assert.equal(current.value.group.following, true, timing)
+  }
+})
 
 test('always + collapse：组与行收起，同一 reset 不抢回之后的新手动展开', (t) => {
   const flow = mountFlow(t)

@@ -4,8 +4,8 @@
 - 项目：`dsh-auto-expand`
 - 当前基线：`main@c1fafd2` / 插件 `0.3.2` / DSH `0.2.2-rc.3`
 - 状态：三维模型已由用户选择；独立 builder 复审问题已裁决；设计已批准；
-  **已按本设计实施并通过完整门禁**（实施状态见 §15）。本文件其余部分的
-  已批准语义在实施过程中未作改动。
+  **已按本设计实施**（实施状态见 §15）。最终集中审查补充了 `never` 的当前轮窗口边界与
+  焦点交接的关闭来源约束，相关语义已并入 §8、§10 与 §12。
 
 ## 1. 本轮一句话
 
@@ -100,7 +100,7 @@
 |---|---|---|
 | `'group'`（默认） | 每个操作组结束时 | 复用 `group.data.closed === true`，组结束即尝试收起 |
 | `'turn'` | 本轮回答完成时 | 复用官方 `presentation.turnClosed === true`，整轮各组统一尝试收起 |
-| `'never'` | 不自动收起 | 不产生插件的组级自动收起事件 |
+| `'never'` | 不自动收起 | 当前轮窗口内不产生插件的组级自动收起事件；不把历史组自动展开 |
 
 “本轮回答完成时”不新造完成推断、延时器或文本判据；使用与官方整轮折叠相同的生命周期信号。信号未知时保守地不触发。
 
@@ -169,12 +169,17 @@
 必须区分：
 
 - **组内自动行窗口**：仍为 `groupAutoExpand && group.data.closed !== true`，继续服务现有思考/工具四种时机，不受新组级视觉时机影响。
-- **组 body 编排**：由新时机、条件、手动行策略和用户手动意图共同决定。
+- **组 body 编排**：由当前轮窗口、新时机、条件、手动行策略和用户手动意图共同决定。
+
+组 body 的当前轮窗口为 `bodyWindowOpen = closed !== true || presentation?.turnClosed === false`。
+`closed=true` 时，只有明确 `turnClosed === false` 才仍属于当前轮；presentation 未知时保守地
+不自动展开。控制器自动状态为 `groupAutoExpand && bodyWindowOpen && !shouldCollapse`，共享
+`shouldCollapse` 纯判据不因这个窗口改变。
 
 因此：
 
 - 选“本轮回答完成时”时，自动行仍可在各自组结束或更早按原有时机收起；整轮结束再统一处理组 body 与剩余手动行。
-- 选“不自动收起”时，组 body 不收，但自动行仍按自己的下拉工作。
+- 选“不自动收起”时，当前轮窗口内的组 body 不收，但历史组不因此自动展开，自动行仍按自己的下拉工作。
 - “仅在没有手动展开行时”只保护组 body 与手动行；自动行不因组被保留而改变原时机。
 
 ### 8.2 统一判据
@@ -185,8 +190,12 @@
 - `manualOpenCount`：本组当前 `open && !following` 的行数。
 - `conditionAllows`：条件为 `'always'`，或条件为 `'no-manual-rows' && manualOpenCount === 0`。
 - `shouldCollapse = groupAutoExpand && due && conditionAllows`。
+- `bodyWindowOpen = closed !== true || presentation?.turnClosed === false`。
+- 控制器 `autoOpen = groupAutoExpand && bodyWindowOpen && !shouldCollapse`。
 
-只有 `shouldCollapse` 为真时才执行组级自动收起、组 override reset 和焦点交接。
+只有 `shouldCollapse` 为真时才执行组级自动收起、组 override reset；焦点交接还必须确认
+关闭后的 disclosure 仍为 `followsAuto=true`。`bodyWindowOpen` 只约束控制器自动状态，不改
+上述共享 `shouldCollapse` 判据。
 
 ### 8.3 每个操作组结束时
 
@@ -207,7 +216,10 @@
 
 ### 8.5 不自动收起
 
-- 总开关开启时，组 body 保持自动展开，不产生组级 reset 或焦点交接。
+- 总开关开启且 `bodyWindowOpen=true` 时，组 body 保持自动展开，不产生组级 reset 或焦点交接。
+- 已结束的历史组（`closed=true, turnClosed=true`）不自动展开；`closed=true` 且 presentation
+  未知时同样保守保持关闭。当前轮 `turnClosed === false` 的已关闭组仍允许展开。
+- 从默认档切到 `never` 遵循同一窗口：当前轮可恢复自动展开，历史组不得被重开。
 - 收起条件与手动行策略不生效并锁定。
 - 自动行仍按现有行级时机与组内自动行窗口工作。
 
@@ -215,7 +227,7 @@
 
 - 从“不自动收起”切到真实时机时，当前已满足条件的组立即按新设置处理。
 - 切到“一并收起”且当前已满足收起条件时，只触发一次相应 reset；之后新的手动选择继续有效。
-- 切到更晚时机或“不自动收起”时，仍跟随自动状态的组可以按新条件恢复展开；但用户手动收起的组/行保持收起，用户手动重新展开的组/行保持展开。
+- 切到更晚时机或“不自动收起”时，仍跟随自动状态且 `bodyWindowOpen=true` 的组可以按新条件恢复展开；历史组不自动展开，用户手动收起的组/行保持收起，用户手动重新展开的组/行保持展开。
 - 锁定下拉只禁止输入，不清空已保存值。
 
 ## 9. 手动意图层、登记与 reset
@@ -249,7 +261,8 @@
 
 ## 10. 焦点交接
 
-每次 `shouldCollapse` 为真、插件即将自动收起组 body 前：
+每次 `shouldCollapse` 为真、插件即将自动收起组 body 且关闭后的 disclosure 仍为
+`followsAuto=true` 时：
 
 1. 仅在 `document.activeElement` 位于组 body 内时处理；
 2. 将焦点移到该组标题按钮，使用 `preventScroll: true`；
@@ -259,6 +272,9 @@
 
 约束：
 
+- 交接 gate 为 `shouldCollapse && grouped && !open && followsAuto`，`followsAuto` 必须进入 layout effect 依赖。
+- 真正自动 reset 清除 override 后 `followsAuto=true`；官方 `outerHidden` 和用户手动
+  `setOpen/toggle` 产生的关闭为 `false`，不得抢先移动焦点或屏蔽官方 `reveal()`。
 - 只针对插件自动收起，不影响用户手动折叠、浏览器 `beforematch`、官方整轮折叠或其它焦点保护。
 - 焦点本来就在组外时不移动焦点。
 - 条件不允许收起（例如仍有手动行）时不移动焦点。
@@ -297,6 +313,8 @@
 13. 手动重新展开的行在行自身 `autoOpen` 翻假后仍保持展开；手动收起的行在 `autoOpen` 翻真后仍保持收起，直到明确 reset。
 14. 切到更晚时机或不自动收起时，自动跟随的组可重算，但手动收起/重新展开的组与行均不被抢走。
 15. 实际自动收起只 reset 一次；之后用户重新操作不再次被同一事件抢回。
+16. `never` 下历史组与 presentation 未知的已关闭组不自动展开，当前轮已关闭组仍展开；默认档切换同样遵守窗口。
+17. 官方 `outerHidden` 与手动 `setOpen/toggle` 的关闭不触发焦点交接，真正自动 reset 才交接。
 
 ### 12.2 焦点回归
 
@@ -306,7 +324,8 @@
 - 保留策略必须收起组但保留行 override。
 - 条件阻止收起时必须保留组且不移动焦点。
 - 焦点在组外时不得无故移动。
-- 手动折叠与 `beforematch` 的官方保护不新增差异。
+- 手动折叠、官方 `outerHidden` 与 `beforematch` 的官方保护不新增差异；这些关闭均为
+  `followsAuto=false`，不得抢先交接焦点。
 
 ### 12.3 工程验证
 
@@ -335,7 +354,7 @@ builder 指出旧实现会在 `autoOpen` 翻转时清 override，与保留手动
 
 ## 15. 实施状态（2026-11-18）
 
-已按本设计实现，**已批准语义未作改动**。落点：
+已按本设计实现，并合入最终审查要求的当前轮窗口与关闭来源修正。落点：
 
 | 设计条目 | 实现落点 |
 |---|---|
@@ -345,12 +364,12 @@ builder 指出旧实现会在 `autoOpen` 翻转时清 override，与保留手动
 | §8 / §9.3 组级编排与一次性 reset | `src/client/flow/use-group-collapse.ts`、`src/client/flow/AutoGroupSeat.tsx` |
 | §10 焦点交接 | `src/client/flow/focus-on-collapse.ts`、`AutoGroupSeat.tsx`（交接用的 layout effect 注册在官方 `useGroupAction` 的隐藏 effect 之前） |
 
-验收覆盖：§12.1 的 15 条行为矩阵由 `tests/group-collapse.spec.mjs`、
+验收覆盖：§12.1 的 17 条行为矩阵由 `tests/group-collapse.spec.mjs`、
 `tests/group-collapse-settings.spec.mjs`、`tests/settings-card-state.spec.mjs`、
 `tests/use-group-collapse.spec.mjs`、`tests/group-collapse-flow.spec.mjs`、
 `tests/manual-row-registry.spec.mjs` 覆盖；§12.2 焦点回归由
 `tests/focus-on-collapse.spec.mjs` 与 `tests/group-collapse-flow.spec.mjs` 覆盖；
-§12.3 工程验证中，`pnpm typecheck` / `pnpm build` / 全部 289 个测试 / `pnpm smoke`
+§12.3 工程验证中，`pnpm typecheck` / `pnpm build` / 全部 296 个测试 / `pnpm smoke`
 均通过，`pnpm drift` 为 0 漂移，`lib/` 二次构建无差异。`verify:css-isolation` 在
 本 worktree（`.agents/worktrees` 内、与同包另一 worktree 并存）命中已知假阳性：
 脚本把同包的另一 worktree 当作「别的插件」比较，类名必然相交；真实跨插件隔离由

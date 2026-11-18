@@ -294,7 +294,14 @@ due             = timing === 'group' ? groupClosed
 conditionAllows = condition === 'always' || manualOpenCount === 0
 shouldCollapse  = groupAutoExpand && due && conditionAllows
 resetRows       = shouldCollapse && manualRowPolicy === 'collapse'
+
+bodyWindowOpen  = closed !== true || presentation?.turnClosed === false
+controllerAutoOpen = groupAutoExpand && bodyWindowOpen && !shouldCollapse
 ```
+
+`bodyWindowOpen` 只约束控制器自动状态，不改共享 `shouldCollapse` 纯判据。当前轮
+`turnClosed === false` 的已关闭组仍可展开；历史 `closed + turnClosed` 以及 presentation
+未知且组已关闭时，`never` 不得自动展开。
 
 `manualOpenCount` 只统计 **`open === true && following === false`** 的行：自动展开的
 行（`following`）与用户手动收起的行都不计入。
@@ -305,7 +312,7 @@ resetRows       = shouldCollapse && manualRowPolicy === 'collapse'
 | `group` | `always` | `preserve` | 组收起，手动行 override 保留 | 手动行仍展开 |
 | `group` | `no-manual-rows` | 锁定 | 有手动行则组保持；没有则收起 | 无需重开 |
 | `turn` | 任一（`no-manual-rows` 下策略锁定） | 任一 | 各组在自己的组结束后仍展开，`turnClosed` 时统一按条件与策略处理 | 同上 |
-| `never` | 锁定 | 锁定 | 组 body 不收 | — |
+| `never` | 锁定 | 锁定 | 当前轮组 body 不收；历史组不自动展开 | — |
 
 **逐级门控**（`settings-card-state.ts`，与设计文档 §7.2 一致）：
 
@@ -325,13 +332,15 @@ resetRows       = shouldCollapse && manualRowPolicy === 'collapse'
 | 层 | 决定什么 | 信号 |
 |---|---|---|
 | 行内自动窗口 | 自动行此刻是否应展开 | `groupAutoExpand && group.data.closed !== true`（**未变**） |
-| 组 body 编排 | 组 body 何时收、条件、手动行处理 | 三维判据 `shouldCollapse` |
+| 组 body 编排 | 组 body 何时收、条件、手动行处理 | 当前轮窗口 `bodyWindowOpen` + 三维判据 `shouldCollapse` |
 | 手动意图 | 用户是否已接管 | `override`（跨自动翻转保留，仅 reset 清除） |
 
 **官方焦点保护边界**：上游 `useSearchableHidden` 在隐藏子树前，若焦点仍在子树内
 会调用 `reveal()` 撤回隐藏（官方有测试保证，本插件不改）。插件因此在
-`shouldCollapse && grouped && !open` 时先把焦点交给组标题按钮
-（`focus({ preventScroll: true })`），布局副作用先于官方隐藏副作用。约束：
+`shouldCollapse && grouped && !open && followsAuto` 时先把焦点交给组标题按钮
+（`focus({ preventScroll: true })`），布局副作用先于官方隐藏副作用，`followsAuto` 进入依赖
+数组。真正自动 reset 清除 override 后该值为 `true`；官方 `outerHidden` 与手动
+`setOpen/toggle` 关闭为 `false`，不得抢先屏蔽官方 `reveal()`。约束：
 
 | 场景 | 是否交接焦点 |
 |---|---|

@@ -17,6 +17,7 @@ const DEFAULT_INPUT = {
   groupAutoExpand: true,
   groupClosed: false,
   turnClosed: false,
+  bodyWindowOpen: true,
 }
 
 function ControllerProbe({ input, onRender }) {
@@ -76,16 +77,44 @@ test('preserve 实际收起时只递增组 reset', (t) => {
   assert.equal(group.value.decision.resetRows, false)
 })
 
-test('never 即使组和整轮都结束也保持自动展开且不 reset', (t) => {
+test('never 不自动展开已结束的历史组，也不产生 reset', (t) => {
   const group = mountController(t, {
     timing: 'never',
     groupClosed: true,
     turnClosed: true,
+    bodyWindowOpen: false,
   })
-  assert.equal(group.value.autoOpen, true)
+  assert.equal(group.value.autoOpen, false)
   assert.equal(group.value.groupResetVersion, 0)
   assert.equal(group.value.rowResetVersion, 0)
   assert.equal(group.value.decision.due, false)
+})
+
+test('never 在 presentation 未知且组已关闭时保守保持历史组关闭', (t) => {
+  const group = mountController(t, {
+    timing: 'never',
+    groupClosed: true,
+    turnClosed: false,
+    bodyWindowOpen: false,
+  })
+  assert.equal(group.value.autoOpen, false)
+  assert.equal(group.value.groupResetVersion, 0)
+  assert.equal(group.value.rowResetVersion, 0)
+  assert.equal(group.value.decision.shouldCollapse, false)
+})
+
+test('turn / never 仍允许当前轮内已关闭的组自动展开', (t) => {
+  for (const timing of ['turn', 'never']) {
+    const group = mountController(t, {
+      timing,
+      groupClosed: true,
+      turnClosed: false,
+      bodyWindowOpen: true,
+    })
+    assert.equal(group.value.autoOpen, true, timing)
+    assert.equal(group.value.groupResetVersion, 0, timing)
+    assert.equal(group.value.rowResetVersion, 0, timing)
+  }
 })
 
 test('相同签名不重复 reset，preserve 切 collapse 只再 reset 一次', (t) => {
@@ -102,21 +131,25 @@ test('相同签名不重复 reset，preserve 切 collapse 只再 reset 一次', 
   assert.equal(group.value.rowResetVersion, 1)
 })
 
-test('切到更晚时机或 never 不 reset，自动跟随可恢复展开', (t) => {
-  const group = mountController(t, { groupClosed: true })
-  assert.equal(group.value.autoOpen, false)
-  assert.equal(group.value.groupResetVersion, 1)
-  assert.equal(group.value.rowResetVersion, 1)
+test('默认档切到 never 不 reset，只恢复当前轮窗口而不展开历史组', (t) => {
+  const current = mountController(t, { groupClosed: true, turnClosed: false, bodyWindowOpen: true })
+  assert.equal(current.value.autoOpen, false)
+  assert.equal(current.value.groupResetVersion, 1)
+  current.render({ timing: 'turn' })
+  assert.equal(current.value.autoOpen, true)
+  assert.equal(current.value.groupResetVersion, 1)
+  current.render({ timing: 'never' })
+  assert.equal(current.value.autoOpen, true)
+  assert.equal(current.value.groupResetVersion, 1)
+  assert.equal(current.value.rowResetVersion, 1)
 
-  group.render({ timing: 'turn', turnClosed: false })
-  assert.equal(group.value.autoOpen, true)
-  assert.equal(group.value.groupResetVersion, 1)
-  assert.equal(group.value.rowResetVersion, 1)
-
-  group.render({ timing: 'never', turnClosed: true })
-  assert.equal(group.value.autoOpen, true)
-  assert.equal(group.value.groupResetVersion, 1)
-  assert.equal(group.value.rowResetVersion, 1)
+  const history = mountController(t, { groupClosed: true, turnClosed: true, bodyWindowOpen: false })
+  assert.equal(history.value.autoOpen, false)
+  assert.equal(history.value.groupResetVersion, 1)
+  history.render({ timing: 'never' })
+  assert.equal(history.value.autoOpen, false)
+  assert.equal(history.value.groupResetVersion, 1)
+  assert.equal(history.value.rowResetVersion, 1)
 })
 
 test('总开关关闭时 autoOpen=false，null 签名不产生 reset', (t) => {

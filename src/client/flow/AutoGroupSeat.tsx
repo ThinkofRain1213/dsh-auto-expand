@@ -5,7 +5,7 @@
  *
  * 修改点（七处，其余逐字保留）：
  *   1. 本地 `useDisclosure()` → `useAutoDisclosure(controller.autoOpen, groupResetVersion)`：
- *      body 跟随三维判据自动展开/收起，并保留手动覆盖语义。
+ *      body 跟随当前轮窗口与三维判据自动展开/收起，并保留手动覆盖语义。
  *   2. 新增自动展开时的滚动定位：官方 `toggle` 里有 `initialize(...)`，
  *      但自动展开不经过它，必须在同一帧显式补上（`initialize` + `realign`）。
  *   3. 新增 `GroupOpenContext.Provider`：把 body 展开状态下发给内层行（P3 思考块 / P7 工具行）。
@@ -188,7 +188,7 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
 /**
  * 渲染一个 process group：本地自动展开策略 + 现有的外层 Turn 可见性。
  *
- * body 的自动展开与一次性 reset 由三维判据编排，而非官方恒为折叠。
+ * body 的自动展开与一次性 reset 由当前轮窗口和三维判据编排，而非官方恒为折叠。
  */
 export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGroup, useGroupHeaderAction, ...props }: AutoGroupSeatProps) {
   const members = useChatGroup(groupKey, group => group?.members)
@@ -199,6 +199,7 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   const settings = useAutoExpandSettings()
   const firstKey = members?.[0]?.key ?? ''
   const presentation = props.useChatNodeProcess(firstKey)
+  const bodyWindowOpen = closed !== true || presentation?.turnClosed === false
   const controller = useGroupCollapseController({
     timing: settings.groupCollapseTiming,
     condition: settings.groupCollapseCondition,
@@ -206,9 +207,10 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     groupAutoExpand: settings.groupAutoExpand,
     groupClosed: closed === true,
     turnClosed: presentation?.turnClosed === true,
+    bodyWindowOpen,
   })
   // ── 改动 1：自动展开策略 ────────────────────────────────────────────────
-  // 组 body 由三维判据与一次性 reset 编排；下发给行的 auto 仍沿用旧窗口公式，
+  // 组 body 由当前轮窗口、三维判据与一次性 reset 编排；下发给行的 auto 仍沿用旧窗口公式，
   // 组 body 的视觉收起时机不得改变行级四种时机。
   const autoOpen = settings.groupAutoExpand && closed !== true
   const { open, setOpen, toggle: toggleDisclosure, following: followsAuto } = useAutoDisclosure(
@@ -300,10 +302,10 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   const titleButtonRef = useRef<HTMLButtonElement | null>(null)
   // 必须先于官方 useGroupAction 注册：官方 layout effect 发现 body 内还有焦点时会 reveal。
   useLayoutEffect(() => {
-    if (controller.decision.shouldCollapse && grouped && !open) {
-      handoffFocusForAutoCollapse(bodyElementRef.current, titleButtonRef.current)
+    if (controller.decision.shouldCollapse && grouped && !open && followsAuto) {
+      handoffFocusForAutoCollapse(bodyElementRef.current, titleButtonRef.current, globalThis.document, followsAuto)
     }
-  }, [controller.decision.shouldCollapse, grouped, open])
+  }, [controller.decision.shouldCollapse, grouped, open, followsAuto])
   const actionBodyRef = props.useGroupAction(grouped && !open, reveal)
   const bodyRef = useCallback((element: HTMLDivElement | null) => {
     bodyElementRef.current = element

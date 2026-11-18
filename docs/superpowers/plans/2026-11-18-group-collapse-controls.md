@@ -19,7 +19,9 @@
 - 旧有四个行级时机、默认值和 `autoOpenFor` 判据不变；本轮不增加行级“永不收起”。
 - 手动展开行严格为 `open === true && following === false`；自动展开行不得计入。
 - `autoOpen` 翻转不得清除手动 override；只有明确的一次性 reset 才清除。
-- 只在 `shouldCollapse` 时 reset 组、按策略 reset 行并交接焦点；同一事件不得反复 reset。
+- 只在 `shouldCollapse` 时 reset 组、按策略 reset 行；控制器 `autoOpen` 另受
+  `bodyWindowOpen = closed !== true || presentation?.turnClosed === false` 约束，共享判据不变。
+- 只在 `shouldCollapse && grouped && !open && followsAuto` 时交接焦点；同一事件不得反复 reset。
 - 不修改上游，不改官方焦点保护，不通过 DOM 猜行状态，不引入大型测试框架。
 - 不发布、不推送、不提 PR/issue；不改版本号，不写发布声明。
 - 所有文件使用 LF；构建后不得引入 sourcemap 可复现性差异。
@@ -244,7 +246,9 @@ export interface GroupCollapseController {
   readonly manualOpenCount: number
   readonly decision: GroupCollapseDecision
 }
-export type GroupCollapseControllerInput = Omit<GroupCollapseInput, 'manualOpenCount'>
+export type GroupCollapseControllerInput = Omit<GroupCollapseInput, 'manualOpenCount'> & {
+  readonly bodyWindowOpen: boolean
+}
 export function useGroupCollapseController(input: GroupCollapseControllerInput): GroupCollapseController
 ```
 
@@ -254,8 +258,10 @@ export function useGroupCollapseController(input: GroupCollapseControllerInput):
 
 - 默认组未关闭时 `autoOpen=true` 且 reset 不递增；组关闭后 `autoOpen=false`，组/行 reset 各递增一次。
 - `preserve` 只递增组 reset；`never` 不递增。
+- `never` 下历史 `closed + turnClosed` 与 presentation 未知的已关闭组均 `autoOpen=false`；
+  当前轮 `turnClosed=false` 的已关闭组在 `turn/never` 下仍 `autoOpen=true`。
 - 相同签名重复渲染不递增；从 `preserve` 切到 `collapse` 且仍满足条件时只递增一次。
-- 切到更晚时机或 `never` 时不 reset；自动跟随的 `autoOpen` 可按新条件翻真。
+- 切到更晚时机或 `never` 时不 reset；仅当前轮窗口内自动跟随的 `autoOpen` 可按新条件翻真。
 - 两个控制器实例分别登记手动行，整轮结束时独立计算。
 
 `tests/group-collapse-flow.spec.mjs` 组合真实控制器、组 disclosure、context 和行 disclosure，复现：运行组 → 行手动展开 → 组/轮结束 → 按三种策略得到不同结果；reset 后再次手动展开不被同一事件抢回。
@@ -267,7 +273,9 @@ Expected: FAIL，找不到 `use-group-collapse.ts`。
 
 - [ ] **Step 3: 实现控制器**
 
-控制器用 `useState` 固定 registry，`useSyncExternalStore` 订阅数量，调用 `decideGroupCollapse`。`autoOpen = groupAutoExpand && !decision.shouldCollapse`。
+控制器用 `useState` 固定 registry，`useSyncExternalStore` 订阅数量，调用 `decideGroupCollapse`。
+`bodyWindowOpen` 是控制器额外输入，不传给共享纯判据；
+`autoOpen = groupAutoExpand && bodyWindowOpen && !decision.shouldCollapse`。
 
 以 `'${timing}|${condition}|${manualRowPolicy}'` 作为活跃签名；`shouldCollapse=false` 时签名为 `null`。签名进入或变化时：
 - 组 reset 递增一次；
@@ -280,7 +288,9 @@ Expected: FAIL，找不到 `use-group-collapse.ts`。
 - `useAutoDisclosure(controller.autoOpen, controller.groupResetVersion)`。
 - 下发给行的 `auto` 保持旧公式 `settings.groupAutoExpand && closed !== true`，不改用 controller 的组 body `autoOpen`。
 - `groupOpenState` 增加 `registerRow: controller.registry.registerRow` 与 `rowResetVersion`，并保持 memo 引用只在依赖变化时更新。
-- `turnClosed` 取 `presentation?.turnClosed === true`；所有 hook 保持在 `members === undefined` 提前返回之前。
+- `turnClosed` 取 `presentation?.turnClosed === true`；`bodyWindowOpen` 严格取
+  `closed !== true || presentation?.turnClosed === false` 并传入控制器；所有 hook 保持在
+  `members === undefined` 提前返回之前。
 - 不改滚动、高度、`capped`、官方 outerHidden 逻辑。
 
 - [ ] **Step 5: 运行控制器、行级与现有测试**
@@ -303,8 +313,8 @@ git commit -m "feat: 实现操作组三维收起编排"
 - Test: `tests/focus-on-collapse.spec.mjs`
 
 **Interfaces:**
-- Consumes: Task 4 的 `decision.shouldCollapse`、组 `open/grouped`。
-- Produces: `handoffFocusForAutoCollapse(body, header, document?): boolean`；仅在焦点位于 body 内时调用 `header.focus({ preventScroll: true })` 并返回 `true`。
+- Consumes: Task 4 的 `decision.shouldCollapse`、组 `open/grouped/followsAuto`。
+- Produces: `handoffFocusForAutoCollapse(body, header, document?, followsAuto?): boolean`；仅在跟随自动且焦点位于 body 内时调用 `header.focus({ preventScroll: true })` 并返回 `true`。
 
 - [ ] **Step 1: 写焦点回归失败测试**
 
@@ -312,7 +322,10 @@ git commit -m "feat: 实现操作组三维收起编排"
 
 - 焦点在 body 内 → 移到 header，随后 `body.contains(document.activeElement) === false`，官方保护不会再 `reveal()`。
 - 焦点在 body 外、body/header 缺失 → 不移动，返回 `false`。
-- 条件不允许收起时调用方不触发交接；不对手动折叠或 `beforematch` 新增行为。
+- 条件不允许收起时调用方不触发交接；`followsAuto=false` 时即使 `shouldCollapse=true, open=false`
+  也不交接，不对手动折叠、官方 `outerHidden` 或 `beforematch` 新增行为。
+- 用真实控制器与 disclosure 验证：自动 reset 后 `following=true` 才交接；手动
+  `setOpen(false)` 与 `outerHidden` 关闭后官方 `reveal()` 仍执行。
 
 - [ ] **Step 2: 运行测试，确认辅助函数不存在**
 
@@ -323,7 +336,7 @@ Expected: FAIL，找不到 `focus-on-collapse.ts`。
 
 `focus-on-collapse.ts` 只读 `document.activeElement` 和 `body.contains()`，不写其它 DOM。
 
-`AutoGroupSeat` 给 `ProcessGroupHeader` 的按钮增加明确 ref；为 body 增加独立元素 ref，并与官方 `useGroupAction` 返回 ref 合并。新增 layout effect 必须注册在官方 `useGroupAction` 的隐藏 effect **之前**，且只在 `shouldCollapse && grouped && !open` 时调用辅助函数。条件不允许收起或 `never` 时不执行。
+`AutoGroupSeat` 给 `ProcessGroupHeader` 的按钮增加明确 ref；为 body 增加独立元素 ref，并与官方 `useGroupAction` 返回 ref 合并。新增 layout effect 必须注册在官方 `useGroupAction` 的隐藏 effect **之前**，且只在 `shouldCollapse && grouped && !open && followsAuto` 时调用辅助函数，`followsAuto` 必须加入依赖数组。条件不允许收起、`never`、官方 `outerHidden` 或手动 `setOpen/toggle` 关闭时不执行。
 
 - [ ] **Step 4: 验证焦点与完整类型/测试**
 

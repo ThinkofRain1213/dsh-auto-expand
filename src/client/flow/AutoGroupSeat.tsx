@@ -367,7 +367,7 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     capped,
     isCurrent: closed === false,
     unlimited: settings.groupHeightUnlimited,
-    history: settings.groupHeightHistory,
+    mode: settings.groupHeightMode,
     percent: settings.groupHeightPercent,
   })
   const classes = [css.body, !capped ? css.expandedBody : '',

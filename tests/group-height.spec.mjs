@@ -174,6 +174,11 @@ test('判断顺序：无上限优先于 100%', () => {
     { maxHeight: 'none', overflowY: 'visible' })
 })
 
+test("'all'：percent=150 时 unlimited 仍独立返回无上限", () => {
+  assert.deepEqual(groupHeight({ ...base, mode: 'all', unlimited: true, percent: 150 }),
+    { maxHeight: 'none', overflowY: 'visible' })
+})
+
 // ── 设置源码契约 ────────────────────────────────────────────────────────
 
 test('DEFAULT_SETTINGS 的高度默认值与设计一致', () => {
@@ -211,6 +216,7 @@ test('settings.ts 与 group-height.ts 的高度字段名必须逐字相同', () 
   // settings.ts 依赖 dsh-client-store，Node 里加载不了 —— 改用源码断言。
   const source = read('src/client/settings.ts')
   for (const [name, value] of [
+    ['GROUP_HEIGHT_MODE_FIELD', GROUP_HEIGHT_MODE_FIELD],
     ['GROUP_HEIGHT_UNLIMITED_FIELD', GROUP_HEIGHT_UNLIMITED_FIELD],
     ['GROUP_HEIGHT_PERCENT_FIELD', GROUP_HEIGHT_PERCENT_FIELD],
   ]) {

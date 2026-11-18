@@ -17,6 +17,9 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
+  GROUP_HEIGHT_MODES, type GroupHeightMode,
+} from './client/group-height.ts'
+import {
   DEFAULT_GROUP_COLLAPSE_CONDITION, DEFAULT_GROUP_COLLAPSE_TIMING,
   DEFAULT_GROUP_MANUAL_ROW_POLICY, GROUP_COLLAPSE_CONDITIONS, GROUP_COLLAPSE_TIMINGS,
   GROUP_MANUAL_ROW_POLICIES,
@@ -117,8 +120,10 @@ export type InspectButtonHideScope = typeof INSPECT_BUTTON_HIDE_SCOPES[number]
 export const DEFAULT_INSPECT_BUTTON_HIDE_SCOPE: InspectButtonHideScope = 'off'
 
 /** 操作组自定义高度的字段名（与浏览器半边 `group-height.ts` 同源）。 */
+export const GROUP_HEIGHT_MODE_FIELD = 'groupHeightMode'
 export const GROUP_HEIGHT_UNLIMITED_FIELD = 'groupHeightUnlimited'
 export const GROUP_HEIGHT_PERCENT_FIELD = 'groupHeightPercent'
+/** 旧版应用范围布尔，仅为读取旧配置而保留。 */
 export const GROUP_HEIGHT_HISTORY_FIELD = 'groupHeightHistory'
 
 /** 高度百分比的默认值：100 = 官方原公式，逐像素相同。 */
@@ -144,11 +149,13 @@ export interface AutoExpandSettings {
   toolCollapseTiming: ToolCollapseTiming
   /** 工具行「查看」按钮的隐藏范围。 */
   inspectButtonHideScope: InspectButtonHideScope
+  /** 自定义高度的应用范围；旧存档缺少此字段。 */
+  groupHeightMode: GroupHeightMode | undefined
   /** 操作组是否**不限制**高度。 */
   groupHeightUnlimited: boolean
   /** 高度百分比；100 = 官方默认，**逐像素相同**。 */
   groupHeightPercent: number
-  /** 历史轮次的操作组是否也应用自定义高度。 */
+  /** 旧版应用范围布尔，仅作 Client 迁移来源。 */
   groupHeightHistory: boolean
 }
 
@@ -163,6 +170,7 @@ export interface Config {
   reasoningCollapseTiming: Volatile<ReasoningCollapseTiming>
   toolCollapseTiming: Volatile<ToolCollapseTiming>
   inspectButtonHideScope: Volatile<InspectButtonHideScope>
+  groupHeightMode: Volatile<GroupHeightMode | undefined>
   groupHeightUnlimited: Volatile<boolean>
   groupHeightPercent: Volatile<number>
   groupHeightHistory: Volatile<boolean>
@@ -171,8 +179,8 @@ export interface Config {
 /**
  * 设置 schema。
  *
- * `.default(...)` 在 parse 时生效，因此旧存档（缺字段）会读出默认值，
- * 无需迁移逻辑。
+ * 普通字段的 `.default(...)` 在 parse 时生效，因此旧存档（缺字段）会读出默认值。
+ * `groupHeightMode` 是例外：它必须保留 `undefined`，Client 才能识别并迁移旧布尔。
  */
 export const Config = z.object({
   [GROUP_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_GROUP_AUTO_EXPAND).volatile(),
@@ -194,6 +202,8 @@ export const Config = z.object({
     .default(DEFAULT_TOOL_COLLAPSE_TIMING).volatile(),
   [INSPECT_BUTTON_HIDE_SCOPE_FIELD]: z.union([...INSPECT_BUTTON_HIDE_SCOPES])
     .default(DEFAULT_INSPECT_BUTTON_HIDE_SCOPE).volatile(),
+  // 不得加 `.default()`：缺省 `undefined` 是旧 `groupHeightHistory` 迁移的判别条件。
+  [GROUP_HEIGHT_MODE_FIELD]: z.union([...GROUP_HEIGHT_MODES]).volatile(),
   [GROUP_HEIGHT_UNLIMITED_FIELD]: z.boolean().default(false).volatile(),
   // 百分比接受**小数**（`2.5` → `min(10px, 1.25vh)`，是合法 CSS），
   // 但拒绝负数：负数会生成 `min(-10px, -1.25vh)`，那是**无效声明**，

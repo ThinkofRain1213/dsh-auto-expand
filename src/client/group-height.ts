@@ -81,7 +81,8 @@ export interface GroupHeightInput {
   /**
    * 卡片里的「自动展开操作组」开关（`groupAutoExpand`）。
    *
-   * 关闭时「自动展开」不存在，高度设置没有可作用的对象。
+   * 仅 `'auto-expand'` 档读取它：关闭时该档没有可作用的自动展开窗口。
+   * `'off'` 始终关闭自定义高度，`'all'` 始终应用，二者都不受此开关限制。
    */
   readonly groupAutoExpand: boolean
   /**

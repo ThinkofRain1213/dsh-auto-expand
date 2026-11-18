@@ -109,15 +109,15 @@ test('Host schema 字段名 === Client 字段名', () => {
     /(?:REASONING|TOOL)_COLLAPSE_TIMING_FIELD\s*=\s*'([^']+)'/g,
     /(?:GROUP_COLLAPSE_TIMING|GROUP_COLLAPSE_CONDITION|GROUP_MANUAL_ROW_POLICY)_FIELD\s*=\s*'([^']+)'/g,
     /INSPECT_BUTTON_HIDE_SCOPE_FIELD\s*=\s*'([^']+)'/g,
-    /GROUP_HEIGHT_(?:UNLIMITED|PERCENT|HISTORY)_FIELD\s*=\s*'([^']+)'/g,
+    /GROUP_HEIGHT_(?:MODE|UNLIMITED|PERCENT|HISTORY)_FIELD\s*=\s*'([^']+)'/g,
   ]
   /** 按声明顺序收集一侧源码里的全部字段名。 */
   const collectFields = (source) => fieldPatterns.flatMap(pattern =>
     [...source.matchAll(pattern)].map(match => match[1]))
   const hostFields = collectFields(hostSource)
   const clientFields = collectFields(clientSettings)
-  assert.equal(hostFields.length, 12, `Host 侧应声明 12 个字段，实际 ${hostFields.length}`)
-  assert.equal(clientFields.length, 12, `Client 侧应声明 12 个字段，实际 ${clientFields.length}`)
+  assert.equal(hostFields.length, 13, `Host 侧应声明 13 个字段，实际 ${hostFields.length}`)
+  assert.equal(clientFields.length, 13, `Client 侧应声明 13 个字段，实际 ${clientFields.length}`)
   // 自检：任何一条字段名为空或重复，都说明某条正则的取值组错了。
   for (const [side, fields] of [['Host', hostFields], ['Client', clientFields]]) {
     assert.ok(fields.every(name => typeof name === 'string' && name.length > 0),

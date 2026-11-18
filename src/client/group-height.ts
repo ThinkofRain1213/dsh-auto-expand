@@ -24,16 +24,24 @@
  * 本模块**消费** `capped`，不自己推导。官方 detailed 模式下 `capped` 恒假，
  * 若这里重算就会给本应无上限的组强加上限。
  *
- * ## 两个维度，不是三个状态
+ * ## 应用范围三档 × 高度值两态
  *
- * 高度只有两个**本质不同**的状态：
+ * 「自定义高度应用范围」由 {@link GroupHeightMode} 给出（设置页的下拉）：
+ *
+ * | 值 | 含义 |
+ * |---|---|
+ * | `'off'` | 当前组与历史组都不写自定义高度 |
+ * | `'auto-expand'` | 只在自动展开窗口内生效：总开关开 + 当前组 |
+ * | `'all'` | 当前组与历史组都生效，**不受自动展开总开关限制** |
+ *
+ * 高度值本身只有两个**本质不同**的状态：
  *
  * | 状态 | 含义 |
  * |---|---|
  * | 有上限 | `min(N*4px, N*0.5vh)` |
  * | 无上限 | 内容随对话滚动 |
  *
- * 「官方默认」不是第三种状态 —— 它是「有上限」在 `N = 100` 时的特例：
+ * 「官方默认」不是第三种高度状态 —— 它是「有上限」在 `N = 100` 时的特例：
  * `min(100*4px, 100*0.5vh)` 恰好等于官方的 `min(400px, 50vh)`，逐像素相同。
  *
  * 因此 `percent === 100` 时返回 `null`（不写内联样式），完全交给 CSS ——
@@ -45,14 +53,23 @@
  * 这些代价全部消失。
  */
 
+/** 自定义高度的应用范围（顺序即设置页下拉顺序）。 */
+export const GROUP_HEIGHT_MODES = ['off', 'auto-expand', 'all'] as const
+
+/** 自定义高度的应用范围。 */
+export type GroupHeightMode = 'off' | 'auto-expand' | 'all'
+
+/** 应用范围字段名。 */
+export const GROUP_HEIGHT_MODE_FIELD = 'groupHeightMode'
+
+/** 默认应用范围：仅自动展开（等价旧的 `history: false`）。 */
+export const DEFAULT_GROUP_HEIGHT_MODE: GroupHeightMode = 'auto-expand'
+
 /** 是否不限制高度（无上限）。 */
 export const GROUP_HEIGHT_UNLIMITED_FIELD = 'groupHeightUnlimited'
 
 /** 高度百分比。100 = 官方默认，逐像素相同。 */
 export const GROUP_HEIGHT_PERCENT_FIELD = 'groupHeightPercent'
-
-/** 历史轮次是否也应用自定义高度。 */
-export const GROUP_HEIGHT_HISTORY_FIELD = 'groupHeightHistory'
 
 /**
  * 高度的默认百分比：100 等于官方原公式，逐像素相同。
@@ -79,8 +96,8 @@ export interface GroupHeightInput {
   readonly isCurrent: boolean
   /** 是否不限制高度。 */
   readonly unlimited: boolean
-  /** 历史轮次是否也应用。 */
-  readonly history: boolean
+  /** 应用范围：`off` / `auto-expand` / `all`。 */
+  readonly mode: GroupHeightMode
   /** 高度百分比；100 = 官方默认。 */
   readonly percent: number
 }
@@ -105,9 +122,9 @@ export interface GroupHeightStyle {
  *
  * | # | 条件 | 结果 |
  * |---|---|---|
- * | 0 | `!groupAutoExpand` | `null`（整个功能不生效） |
+ * | 0 | `mode === 'off'` | `null`（关闭自定义高度） |
  * | 1 | `!capped` | `null`（官方本就不设上限） |
- * | 2 | `!isCurrent && !history` | `null`（历史组不应用） |
+ * | 2 | `mode === 'auto-expand' && (!groupAutoExpand \|\| !isCurrent)` | `null`（窗口外 / 历史组不应用） |
  * | 3 | `unlimited` | 无上限，成对给 `overflow-y` |
  * | 4 | `percent === 100` | `null`（与官方逐像素相同，不干预） |
  * | 5 | 其他 | `min(percent*4 px, percent*0.5 vh)` |
@@ -119,9 +136,9 @@ export interface GroupHeightStyle {
  * @returns 内联样式；`null` 表示不写 style，交给 CSS class。
  */
 export function groupHeight(input: GroupHeightInput): GroupHeightStyle | null {
-  if (!input.groupAutoExpand) return null
+  if (input.mode === 'off') return null
   if (!input.capped) return null
-  if (!input.isCurrent && !input.history) return null
+  if (input.mode === 'auto-expand' && (!input.groupAutoExpand || !input.isCurrent)) return null
   if (input.unlimited) return { maxHeight: 'none', overflowY: 'visible' }
   // 100% 就是官方默认，不写内联 —— 让 CSS 的 min(400px, 50vh) 原样生效。
   if (input.percent === DEFAULT_GROUP_HEIGHT_PERCENT) return null

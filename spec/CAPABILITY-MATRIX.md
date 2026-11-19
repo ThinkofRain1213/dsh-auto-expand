@@ -417,10 +417,10 @@ schemastery 缺省返回 `undefined`，加了默认值会遮蔽旧 `true`）：
   也是用户把高度值救回来的入口；
 - 范围锁的文案分两种场景：用户自己关掉范围（`mode-off`）与范围依赖的总开关关了
   （`mode-auto-expand`），不能共用一句「不生效」；
-- 总开关关闭时，**标题灰化只覆盖实际被锁的思考/工具四行与这两个分组标题**
+- 总开关关闭时，**思考/工具四个自动展开控件变灰；只有整组失效的思考标题灰化**
   （`Section.gated` 只给 `<h3>` 追加 class，不改 section DOM 结构；CSS 必须用
-  `.heading.gated` 提高 specificity，否则后面的 `.heading` 默认色会覆盖 `.gated`）；「隐藏查看按钮」
-  保持独立、不随组灰化；高度分组标题**不灰化**，因为范围下拉始终有意义。
+  `.heading.gated` 提高 specificity，否则后面的 `.heading` 默认色会覆盖 `.gated`）。
+  工具标题保持原色，因为「隐藏查看按钮」独立可用；高度标题也不灰化，因为范围下拉始终有意义。
 
 **证据**：`tests/group-height.spec.mjs`（纯判据与三档）、
 `tests/group-height-mode-settings.spec.mjs`（真实 Host schema 缺省与 Client 旧值迁移）、

@@ -380,14 +380,12 @@ test('范围下拉永远不传 locked，且写入用字段常量', () => {
     '范围下拉的写入口必须是字段常量 GROUP_HEIGHT_MODE_FIELD')
 })
 
-test('思考/工具分组标题在总开关关闭时灰化，高度标题不灰化', () => {
-  for (const name of ['reasoning', 'tool']) {
-    // 钉死表达式：标题灰化必须与「本组控件是否被总开关锁住」同源，
-    // 传 `gated={false}` 或别的条件都会在这里暴露。
-    assert.match(sectionOf(name).opening,
-      new RegExp(`gated=\\{state\\.${name}\\.locked\\}`),
-      `${name} 分组标题必须在总开关关闭时灰化`)
-  }
+test('只有整组失效的思考标题灰化；工具与高度仍有独立可用设置', () => {
+  assert.match(sectionOf('reasoning').opening,
+    /gated=\{state\.reasoning\.locked\}/,
+    '思考组的两行都被总开关锁住，标题必须同步灰化')
+  assert.equal(/\bgated=/.test(sectionOf('tool').opening), false,
+    '工具组仍有独立可用的「隐藏查看按钮」，标题不得灰化')
   assert.equal(/\bgated=/.test(sectionOf('height').opening), false,
     '高度分组始终有可用设置（范围下拉），标题不得整体灰化')
 })

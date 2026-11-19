@@ -403,6 +403,8 @@ schemastery 缺省返回 `undefined`，加了默认值会遮蔽旧 `true`）：
 
 **设置页门控与标题灰化**（`settings-card-state.ts` + `settings-card.tsx`）：
 
+高度段排列为 **应用范围 → 展开高度（%）→ 不限制高度**；范围始终可用，放在最前。
+
 | 当前状态 | 展开高度（%） | 不限制高度 | 应用范围下拉 |
 |---|---|---|---|
 | `off` | 锁（`mode`） | 锁 | 可操作 |
@@ -416,7 +418,8 @@ schemastery 缺省返回 `undefined`，加了默认值会遮蔽旧 `true`）：
 - 范围锁的文案分两种场景：用户自己关掉范围（`mode-off`）与范围依赖的总开关关了
   （`mode-auto-expand`），不能共用一句「不生效」；
 - 总开关关闭时，**标题灰化只覆盖实际被锁的思考/工具四行与这两个分组标题**
-  （`Section.gated` 只给 `<h3>` 追加 class，不改 section DOM 结构）；「隐藏查看按钮」
+  （`Section.gated` 只给 `<h3>` 追加 class，不改 section DOM 结构；CSS 必须用
+  `.heading.gated` 提高 specificity，否则后面的 `.heading` 默认色会覆盖 `.gated`）；「隐藏查看按钮」
   保持独立、不随组灰化；高度分组标题**不灰化**，因为范围下拉始终有意义。
 
 **证据**：`tests/group-height.spec.mjs`（纯判据与三档）、

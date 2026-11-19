@@ -215,7 +215,7 @@ test('隐藏范围：思考开关不影响 idle', () => {
     '思考开关与工具的运行状态无关')
 })
 
-// ── 高度三行：百分比 → 不限制高度 → 应用范围 ─────────────────────────────
+// ── 高度三行：应用范围 → 百分比 → 不限制高度 ─────────────────────────────
 //
 // 门控表（设计文档 §5.2）：
 //  - 范围 = `off` → 百分比与「不限制高度」都锁（范围下拉本身永不开锁，
@@ -322,8 +322,9 @@ test('高度值锁定原因能区分 off 与 auto-expand 无窗口', () => {
 // `settings-card.tsx` 依赖 React 与 slot 运行时，Node 里不能渲染；但「三行
 // 的顺序」与「哪个分组标题灰化」本身就是结构契约，可以直接从源码断言。
 
-/** 设置卡片源码。 */
+/** 设置卡片与样式源码。 */
 const CARD_SOURCE = readFileSync(join(PROJECT_ROOT, 'src/client/settings-card.tsx'), 'utf8')
+const CARD_CSS_SOURCE = readFileSync(join(PROJECT_ROOT, 'src/client/settings-card.module.css'), 'utf8')
 
 /**
  * 取出一个分组的源码片段。
@@ -359,15 +360,15 @@ function rowOf(titleKey) {
   return CARD_SOURCE.slice(start, end)
 }
 
-test('高度段顺序：百分比 → 不限制高度 → 应用范围', () => {
+test('高度段顺序：应用范围 → 百分比 → 不限制高度', () => {
   const { body } = sectionOf('height')
   const percent = body.indexOf("t('heightPercentTitle'")
   const unlimited = body.indexOf("t('heightUnlimitedTitle'")
   const mode = body.indexOf("t('heightModeTitle'")
   assert.ok(percent !== -1 && unlimited !== -1 && mode !== -1,
-    '高度段必须有三行：百分比、无上限、范围')
-  assert.ok(percent < unlimited && unlimited < mode,
-    `顺序必须是百分比 → 不限制高度 → 范围，实际下标 ${percent}/${unlimited}/${mode}`)
+    '高度段必须有三行：范围、百分比、无上限')
+  assert.ok(mode < percent && percent < unlimited,
+    `顺序必须是范围 → 百分比 → 不限制高度，实际下标 ${mode}/${percent}/${unlimited}`)
 })
 
 test('范围下拉永远不传 locked，且写入用字段常量', () => {
@@ -389,6 +390,15 @@ test('思考/工具分组标题在总开关关闭时灰化，高度标题不灰�
   }
   assert.equal(/\bgated=/.test(sectionOf('height').opening), false,
     '高度分组始终有可用设置（范围下拉），标题不得整体灰化')
+})
+
+test('标题灰化选择器必须覆盖 heading 的默认文字色', () => {
+  assert.match(CARD_CSS_SOURCE,
+    /\.heading\s*\{[^}]*color:\s*var\(--dsw-alias-label-primary\)/s,
+    '基线：heading 默认使用 primary 文字色')
+  assert.match(CARD_CSS_SOURCE,
+    /\.heading\.gated\s*\{[^}]*color:\s*var\(--dsw-alias-label-dimmed\)/s,
+    'heading + gated 必须用更高 specificity 覆盖默认色；单独 .gated 会被后面的 .heading 覆盖')
 })
 
 test('Section 只给标题追加 css.gated，不改 section DOM 结构', () => {

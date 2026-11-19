@@ -26,16 +26,16 @@
  *  7 Switch  自动展开工具结果
  *  8 下拉    工具收起时机
  *  9 下拉    隐藏查看按钮
- * 10 数字    展开高度（%）
- * 11 Switch  不限制高度
- * 12 下拉    自定义高度应用范围
+ * 10 下拉    自定义高度应用范围
+ * 11 数字    展开高度（%）
+ * 12 Switch  不限制高度
  * ```
  *
  * 同一对象的开关与时机**相邻**，读起来就是「这一层开不开、什么时候收」。
  * 操作组这一组再按「开关 → 何时收 → 什么条件下收 → 收起时怎么处理手动行」
  * 排序，与门控的层级一致，读起来是一条决策链。
- * 高度组按「先给值 → 是否无上限 → 应用到哪些组」排序：应用范围是这组里
- * 唯一永远可用的控件，放在最后正是「先看效果、再决定作用域」。
+ * 高度组按「先决定应用范围 → 给值 → 是否无上限」排序：范围始终可用，
+ * 放在最前，用户可以先选范围，再配置下面两项高度值。
  *
  * ## 门控逐级下推
  *
@@ -661,10 +661,16 @@ export function SettingsCard({ t }: SettingsCardProps) {
 
       {/* 高度组**不因总开关灰化**：应用范围下拉始终有意义，所以标题保持原色。 */}
       <Section id={`${sectionId}-height`} title={t('groupHeight' as SettingsKey)} divider>
-        {/* 顺序严格为「百分比 → 不限制高度 → 应用范围」：先给值，再决定是否
-            无上限，最后决定这套值应用到哪些组。三行各自独占整行，与卡片其它行
-            同构（纵向字段行 / 横向开关行 / 下拉行），间距统一走 `.row` 与官方
-            字段的 `padding: 12px 0`。 */}
+        {/* 顺序严格为「应用范围 → 百分比 → 不限制高度」：先决定这套高度
+            应用到哪些组，再给值，最后决定是否无上限。范围下拉永不传 locked，
+            是用户把下面两行从锁定状态里救回来的入口。 */}
+        <SelectRow
+          title={t('heightModeTitle' as SettingsKey)}
+          description={t('heightModeDesc' as SettingsKey)}
+          value={settings.groupHeightMode}
+          options={heightModeOptions}
+          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_MODE_FIELD, next) }}
+        />
         <NumberRow
           title={t('heightPercentTitle' as SettingsKey)}
           fieldId={`${sectionId}-height-percent`}
@@ -694,16 +700,6 @@ export function SettingsCard({ t }: SettingsCardProps) {
           {...state.heightUnlimited.locked
             ? { locked: { hint: heightValueLockText } }
             : {}}
-        />
-        {/* 应用范围：**永不传 locked**。它是高度组里唯一能独立决策的控件，
-            也是用户把上面两行从锁定状态里救回来的入口。
-            选项顺序来自 `GROUP_HEIGHT_MODES`（off → auto-expand → all）。 */}
-        <SelectRow
-          title={t('heightModeTitle' as SettingsKey)}
-          description={t('heightModeDesc' as SettingsKey)}
-          value={settings.groupHeightMode}
-          options={heightModeOptions}
-          onChange={next => { void setAutoExpandSetting(GROUP_HEIGHT_MODE_FIELD, next) }}
         />
       </Section>
     </div>

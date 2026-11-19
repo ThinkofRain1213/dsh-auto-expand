@@ -250,6 +250,17 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/*
+ * 分组标题的灰化必须提高 specificity。
+ *
+ * 通用 `.gated` 写在本文件前面，而 `.heading` 在后面重新声明 primary 色；
+ * 两者若都只有一个 class，后面的 `.heading` 会赢，标题就仍然高亮。
+ * `.heading.gated` 明确只覆盖标题场景，不影响普通设置行的 `.gated`。
+ */
+.heading.gated {
+  color: var(--dsw-alias-label-dimmed);
+}
+
 /* ── 纵向字段（输入框项）──────────────────────────────────────────────── */
 
 /*

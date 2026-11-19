@@ -160,7 +160,7 @@ export interface SettingsCardState {
    */
   readonly inspectScopeIdle: 'none' | 'workGroup' | 'own'
   /**
-   * 高度第一行（开关「不限制高度」）。
+   * 高度第三行（开关「不限制高度」）。
    *
    * 应用范围没有生效窗口时（`off`，或 `auto-expand` + 总开关关闭）被锁；
    * 锁定时保留 `checked` 原值。范围下拉始终可用，用户可先改范围再回来拨它。
@@ -297,7 +297,7 @@ export function deriveSettingsCardState(values: SettingsCardValues): SettingsCar
     inspectScopeIdle: !values.groupAutoExpand ? 'workGroup'
       : !values.toolAutoExpand ? 'own'
         : 'none',
-    // 高度第一行（「不限制高度」开关）：只在范围没有生效窗口时锁。
+    // 高度第三行（「不限制高度」开关）：只在范围没有生效窗口时锁。
     // `checked` 原样透出——范围从 `off` 改回 `all` 时，用户之前的无上限
     // 选择应原样回来，不能被锁状态抹掉。
     heightUnlimited: {

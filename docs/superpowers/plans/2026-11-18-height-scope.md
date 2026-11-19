@@ -14,7 +14,7 @@
 
 - 新枚举固定为 `'off' | 'auto-expand' | 'all'`，默认 `'auto-expand'`；旧 `history=false → auto-expand`、`history=true → all`。
 - 新字段不带 schema 默认值；已验证 schemastery 缺省时返回 `undefined`，不能遮蔽旧布尔值。
-- 高度段顺序固定为 **展开高度（%）→ 不限制高度 → 自定义高度应用范围**。
+- 高度段顺序固定为 **自定义高度应用范围 → 展开高度（%）→ 不限制高度**（2026-11-20 真机验收后修正）。
 - `'all'` 在总开关关闭时仍可对历史组生效；`'off'` 永不写自定义高度；`'auto-expand'` 只保留旧当前窗口行为。
 - 范围下拉始终可操作；锁定只禁用输入，保留原值。
 - 思考/工具分组标题与控件在总开关关闭时灰化；隐藏查看按钮的 `off/all` 独立语义不变。
@@ -153,7 +153,7 @@ git commit -m "feat: 迁移高度范围设置并兼容旧配置"
 - `'auto-expand'` + 总开关关闭：两者均锁；总开关开启：按 unlimited 规则。
 - `'all'`：总开关开关都不锁；unlimited=true 时仅百分比锁。
 - 锁定不修改 checked/value。
-- 高度段 JSX 顺序为 NumberRow → unlimited SwitchRow → mode SelectRow。
+- 高度段 JSX 顺序为 mode SelectRow → NumberRow → unlimited SwitchRow。
 - 思考/工具 Section 在总开关关闭时传 `gated=true`，高度 Section 不因总开关灰化。
 - 查看按钮仍不传 locked；`current` 说明仍由 scopeDescription 生成。
 - 中英文 key parity、三档选项顺序与标签完整。
@@ -167,7 +167,7 @@ Expected: 新用例失败。
 
 - [x] **Step 3: 调整高度段 JSX 与文案**
 
-顺序严格为百分比 → 不限制高度 → 范围下拉。范围下拉永远不传 `locked`；百分比先报 unlimited，再报 mode/master；无上限行的描述说明当前锁定原因。
+顺序严格为范围下拉 → 百分比 → 不限制高度。范围下拉永远不传 `locked`；百分比先报 unlimited，再报 mode/master；无上限行的描述说明当前锁定原因。
 
 - [x] **Step 4: 运行完整测试与 typecheck**
 

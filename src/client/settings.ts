@@ -55,7 +55,7 @@ export const GROUP_HEIGHT_PERCENT_FIELD = 'groupHeightPercent'
 /** 旧版应用范围布尔，仅作旧配置迁移来源。 */
 export const GROUP_HEIGHT_HISTORY_FIELD = 'groupHeightHistory'
 
-/** 默认设置：三个开关默认全开；两个时机默认「下一批操作出现时」；查看按钮不隐藏。 */
+/** 默认设置：三个开关全开；两个行级时机为「下一条操作出现时」；高度关闭；查看按钮全隐藏。 */
 export const DEFAULT_SETTINGS: AutoExpandSettings = {
   groupAutoExpand: true,
   // 操作组 body 的默认组合：group + always + collapse（与 Host schema 同一来源）。
@@ -64,8 +64,8 @@ export const DEFAULT_SETTINGS: AutoExpandSettings = {
   groupManualRowPolicy: DEFAULT_GROUP_MANUAL_ROW_POLICY,
   reasoningAutoExpand: true,
   toolAutoExpand: true,
-  reasoningCollapseTiming: 'next-node',
-  toolCollapseTiming: 'next-node',
+  reasoningCollapseTiming: 'next-call',
+  toolCollapseTiming: 'next-call',
   inspectButtonHideScope: DEFAULT_INSPECT_BUTTON_HIDE_SCOPE,
   groupHeightMode: DEFAULT_GROUP_HEIGHT_MODE,
   groupHeightUnlimited: false,
@@ -147,9 +147,11 @@ export function attachSettingsForm(form: ConfigFormLike): () => void {
       toolCollapseTiming: value?.toolCollapseTiming ?? DEFAULT_SETTINGS.toolCollapseTiming,
       inspectButtonHideScope:
         value?.inspectButtonHideScope ?? DEFAULT_SETTINGS.inspectButtonHideScope,
-      // 新字段优先；仅在它缺失时读取旧布尔，true → all，false / 缺失 → auto-expand。
+      // 新字段优先；显式旧 true/false 保留原选择，只有完全缺失才使用新默认 off。
       groupHeightMode: value?.groupHeightMode
-        ?? (value?.groupHeightHistory === true ? 'all' : DEFAULT_SETTINGS.groupHeightMode),
+        ?? (value?.groupHeightHistory === true ? 'all'
+          : value?.groupHeightHistory === false ? 'auto-expand'
+            : DEFAULT_SETTINGS.groupHeightMode),
       groupHeightUnlimited:
         value?.groupHeightUnlimited ?? DEFAULT_SETTINGS.groupHeightUnlimited,
       // 回到普通的 `??` 回落：百分比现在是纯数字（100 = 官方默认），

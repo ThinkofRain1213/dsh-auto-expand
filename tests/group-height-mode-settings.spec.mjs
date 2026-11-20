@@ -72,8 +72,10 @@ function fakeForm(initial = {}) {
   }
 }
 
-test('Host Config({}) 的高度范围保持 undefined，不用默认值遮蔽旧配置', () => {
-  assert.equal(Config({}).groupHeightMode.get(), undefined)
+test('Host 新配置缺省时保留 undefined，由 Client 应用新默认 off', () => {
+  const parsed = Config({})
+  assert.equal(parsed.groupHeightMode.get(), undefined)
+  assert.equal(parsed.groupHeightHistory.get(), undefined)
 })
 
 test('Host 保留旧 history=true，且不会同时生成新字段值', () => {
@@ -84,14 +86,14 @@ test('Host 保留旧 history=true，且不会同时生成新字段值', () => {
 
 test('Host 从纯模块取得三档列表与默认值，并接受全部三档', () => {
   assert.deepEqual([...GROUP_HEIGHT_MODES], ['off', 'auto-expand', 'all'])
-  assert.equal(DEFAULT_GROUP_HEIGHT_MODE, 'auto-expand')
+  assert.equal(DEFAULT_GROUP_HEIGHT_MODE, 'off')
   for (const mode of GROUP_HEIGHT_MODES) {
     assert.equal(Config({ groupHeightMode: mode }).groupHeightMode.get(), mode)
   }
 })
 
-test('DEFAULT_SETTINGS 显式以 auto-expand 为高度范围默认值', () => {
-  assert.equal(DEFAULT_SETTINGS.groupHeightMode, 'auto-expand')
+test('DEFAULT_SETTINGS 显式以 off 为高度范围默认值', () => {
+  assert.equal(DEFAULT_SETTINGS.groupHeightMode, 'off')
   assert.equal(DEFAULT_SETTINGS.groupHeightMode, DEFAULT_GROUP_HEIGHT_MODE)
   assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'groupHeightHistory'), false)
 })
@@ -102,14 +104,14 @@ test('Client 缺新字段时把旧 history=true 迁移为 all', (t) => {
   assert.equal(settingsSource.getSnapshot().groupHeightMode, 'all')
 })
 
-test('Client 旧 history=false 或两者缺失时都迁移为 auto-expand', (t) => {
+test('Client 显式旧 history=false 保留 auto-expand，完全缺失才用新默认 off', (t) => {
   const form = fakeForm({ groupHeightHistory: false })
   const dispose = attachSettingsForm(form)
   t.after(dispose)
   assert.equal(settingsSource.getSnapshot().groupHeightMode, 'auto-expand')
 
   form.emit({})
-  assert.equal(settingsSource.getSnapshot().groupHeightMode, 'auto-expand')
+  assert.equal(settingsSource.getSnapshot().groupHeightMode, 'off')
 })
 
 test('Client 新字段 off 优先于旧 history=true', (t) => {

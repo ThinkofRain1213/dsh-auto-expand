@@ -8,7 +8,7 @@
  *
  * ## 语义：应用范围三档 × 高度值两态
  *
- * 「自定义高度应用范围」是三档：`off` / `auto-expand`（默认）/ `all`。
+ * 「自定义高度应用范围」是三档：`off`（默认）/ `auto-expand` / `all`。
  * 高度值只有「有上限 / 无上限」两态；「官方默认」不是第三态 —— 它是
  * `percent === 100` 的特例（`min(400px, 50vh)`，逐像素相同）。
  *
@@ -37,9 +37,9 @@ const read = path => readFileSync(join(ROOT, path), 'utf8')
 test('三档枚举、字段名与默认值固定', () => {
   assert.ok(Array.isArray(GROUP_HEIGHT_MODES), 'GROUP_HEIGHT_MODES 必须是数组')
   assert.deepEqual([...GROUP_HEIGHT_MODES], ['off', 'auto-expand', 'all'], '三档顺序固定')
-  assert.equal(DEFAULT_GROUP_HEIGHT_MODE, 'auto-expand')
+  assert.equal(DEFAULT_GROUP_HEIGHT_MODE, 'off')
   assert.ok(GROUP_HEIGHT_MODES.includes(DEFAULT_GROUP_HEIGHT_MODE),
-    '默认值必须是三档之一（auto-expand 等价旧的 history=false）')
+    '默认值必须是三档之一（off = 新配置不启用自定义高度）')
   assert.equal(GROUP_HEIGHT_MODE_FIELD, 'groupHeightMode')
   assert.equal(GROUP_HEIGHT_UNLIMITED_FIELD, 'groupHeightUnlimited')
   assert.equal(GROUP_HEIGHT_PERCENT_FIELD, 'groupHeightPercent')

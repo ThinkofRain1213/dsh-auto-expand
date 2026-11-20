@@ -85,24 +85,24 @@ export type ReasoningCollapseTiming = CollapseTiming
 export type ToolCollapseTiming = CollapseTiming
 
 /**
- * 默认时机：思考与工具**都默认「下一批操作出现时」**（`'next-node'`，
- * 2026-10-23 用户指定）。
+ * 默认时机：思考与工具**都默认「下一条操作出现时」**（`'next-call'`，
+ * 2026-11-21 按用户当前配置指定）。
  *
- * 语义：该行的内容保持可见，直到组内出现更新的一批（下一次模型输出派发的
- * 操作）才收起——这样「当前正在做的那件事」始终可见，而做完的部分自动让位。
+ * 语义：该行保持可见，直到组内出现下一条已开始的操作才收起；
+ * 同一批并行操作中只保留最新一条。
  *
  * ⚠️ 这两个默认值**不等于 P8 之前的旧行为**（旧行为是思考 `'self'`、工具
  * `'group'`）。改默认值会让已安装用户的行为发生变化，因此必须是用户的明确决定。
  */
-export const DEFAULT_REASONING_COLLAPSE_TIMING: ReasoningCollapseTiming = 'next-node'
-export const DEFAULT_TOOL_COLLAPSE_TIMING: ToolCollapseTiming = 'next-node'
+export const DEFAULT_REASONING_COLLAPSE_TIMING: ReasoningCollapseTiming = 'next-call'
+export const DEFAULT_TOOL_COLLAPSE_TIMING: ToolCollapseTiming = 'next-call'
 
 /**
  * 「查看」按钮的隐藏范围取值，**顺序 = 下拉展示顺序 = 从松到紧**。
  *
- * - `'off'`：不隐藏（**默认**），逐字等价于未安装本插件；
+ * - `'off'`：不隐藏，逐字等价于未安装本插件；
  * - `'current'`：仅当前轮隐藏，历史操作组保持官方行为；
- * - `'all'`：全部轮次隐藏。
+ * - `'all'`：全部轮次隐藏（**默认**）。
  *
  * 与浏览器半边的 `src/client/inspect-button-scope.ts` 必须逐字一致
  * （`contract-consistency` 测试会守住）。
@@ -113,11 +113,9 @@ export const INSPECT_BUTTON_HIDE_SCOPES = ['off', 'current', 'all'] as const
 export type InspectButtonHideScope = typeof INSPECT_BUTTON_HIDE_SCOPES[number]
 
 /**
- * 隐藏范围的默认值：`'off'`（不隐藏）。
- *
- * ⚠️ 必须是 `off`：改成别的会让已安装用户升级后**凭空少一个入口**。
+ * 隐藏范围的默认值：`'all'`（全部隐藏），2026-11-21 按用户当前配置指定。
  */
-export const DEFAULT_INSPECT_BUTTON_HIDE_SCOPE: InspectButtonHideScope = 'off'
+export const DEFAULT_INSPECT_BUTTON_HIDE_SCOPE: InspectButtonHideScope = 'all'
 
 /** 操作组自定义高度的字段名（与浏览器半边 `group-height.ts` 同源）。 */
 export const GROUP_HEIGHT_MODE_FIELD = 'groupHeightMode'
@@ -156,7 +154,7 @@ export interface AutoExpandSettings {
   /** 高度百分比；100 = 官方默认，**逐像素相同**。 */
   groupHeightPercent: number
   /** 旧版应用范围布尔，仅作 Client 迁移来源。 */
-  groupHeightHistory: boolean
+  groupHeightHistory: boolean | undefined
 }
 
 /** 运行时设置投影到浏览器。 */
@@ -173,14 +171,15 @@ export interface Config {
   groupHeightMode: Volatile<GroupHeightMode | undefined>
   groupHeightUnlimited: Volatile<boolean>
   groupHeightPercent: Volatile<number>
-  groupHeightHistory: Volatile<boolean>
+  groupHeightHistory: Volatile<boolean | undefined>
 }
 
 /**
  * 设置 schema。
  *
  * 普通字段的 `.default(...)` 在 parse 时生效，因此旧存档（缺字段）会读出默认值。
- * `groupHeightMode` 是例外：它必须保留 `undefined`，Client 才能识别并迁移旧布尔。
+ * `groupHeightMode` / 旧 `groupHeightHistory` 是例外：两者都保留 `undefined`，
+ * Client 才能区分“从未设置”与显式旧 true/false，并正确应用新默认值。
  */
 export const Config = z.object({
   [GROUP_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_GROUP_AUTO_EXPAND).volatile(),
@@ -212,7 +211,7 @@ export const Config = z.object({
   // 实测本仓库的 schemastery：`z.natural()` 拒绝 2.5，`z.number().min(0)`
   // 接受 2.5 而拒绝 -1 —— 后者正是这里要的。
   [GROUP_HEIGHT_PERCENT_FIELD]: z.number().min(0).default(DEFAULT_GROUP_HEIGHT_PERCENT).volatile(),
-  [GROUP_HEIGHT_HISTORY_FIELD]: z.boolean().default(false).volatile(),
+  [GROUP_HEIGHT_HISTORY_FIELD]: z.boolean().volatile(),
 })
 
 /**

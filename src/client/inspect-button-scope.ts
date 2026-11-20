@@ -45,8 +45,8 @@
  *
  * ## 未知取值为什么回落到 `off`
  *
- * 字段可能来自旧存档（没有这个键）或未来被改名。回落到 `off` 意味着「行为
- * 不变」，是唯一安全的默认——若回落到 `all`，用户升级后会莫名其妙地丢掉按钮。
+ * 未知取值仍回落到 `off`，避免未来无法识别的值意外删掉入口；这与新配置的
+ * 默认值 `all` 是两件事：已知缺省由 settings.ts 提供 `all`，非法值才走这里的安全回落。
  */
 
 /** 查看按钮的隐藏范围。 */
@@ -60,12 +60,10 @@ export type InspectButtonHideScope = 'off' | 'current' | 'all'
 export const INSPECT_BUTTON_HIDE_SCOPES: readonly InspectButtonHideScope[] = ['off', 'current', 'all']
 
 /**
- * 默认值：`'off'`（不隐藏）。
- *
- * ⚠️ 必须是 `off`：改成别的会让已安装用户升级后**凭空少一个入口**。契约测试
- * 会守住这一条。
+ * 默认值：`'all'`（全部隐藏），2026-11-21 按用户当前配置指定。
+ * 非法/未知值的 `off` 安全回落不受此默认值影响。
  */
-export const DEFAULT_INSPECT_BUTTON_HIDE_SCOPE: InspectButtonHideScope = 'off'
+export const DEFAULT_INSPECT_BUTTON_HIDE_SCOPE: InspectButtonHideScope = 'all'
 
 /** {@link inspectCallFor} 的输入。 */
 export interface InspectButtonScopeInput {

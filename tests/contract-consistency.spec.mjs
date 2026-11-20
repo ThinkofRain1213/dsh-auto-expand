@@ -218,11 +218,9 @@ test('收起时机的默认值两端一致', () => {
   const clientTool = capture(clientSettings, /toolCollapseTiming:\s*'([^']+)'/, 'Client 工具时机默认值')
   assert.equal(clientReasoning, hostReasoning, '思考时机默认值不一致')
   assert.equal(clientTool, hostTool, '工具时机默认值不一致')
-  // 默认值由用户指定为「下一批操作出现时」（2026-10-23）。
-  // 注意：这**不等于**更早的旧行为，改默认值会改变已安装用户的行为，
-  // 所以这条断言同时是"默认值被改动"的警报。
-  assert.equal(hostReasoning, 'next-node', '思考默认应为「下一批操作出现时」')
-  assert.equal(hostTool, 'next-node', '工具默认应为「下一批操作出现时」')
+  // 2026-11-21 按用户当前配置将默认改为「下一条操作出现时」。
+  assert.equal(hostReasoning, 'next-call', '思考默认应为「下一条操作出现时」')
+  assert.equal(hostTool, 'next-call', '工具默认应为「下一条操作出现时」')
 })
 
 test('两个时机下拉共用同一份选项（思考与工具对称）', () => {
@@ -572,16 +570,15 @@ test('隐藏范围取值列表两端一致', () => {
     '顺序 = 下拉展示顺序 = 从松到紧')
 })
 
-test('隐藏范围默认值三处一致且为 off', () => {
-  // 默认值必须是 off：改成别的会让已安装用户升级后凭空少一个入口。
+test('隐藏范围默认值三处一致且为 all', () => {
+  // 2026-11-21 按用户当前配置将默认设为「全部隐藏」。
   const hostDefault = capture(hostSource,
     /DEFAULT_INSPECT_BUTTON_HIDE_SCOPE:\s*\w+\s*=\s*'([^']+)'/, 'Host 隐藏范围默认值')
   const clientDefault = capture(read('src/client/inspect-button-scope.ts'),
     /DEFAULT_INSPECT_BUTTON_HIDE_SCOPE:\s*\w+\s*=\s*'([^']+)'/, 'Client 隐藏范围默认值')
-  assert.equal(hostDefault, 'off', '默认必须是 off，保证已安装用户行为不变')
+  assert.equal(hostDefault, 'all')
   assert.equal(clientDefault, hostDefault, '判据模块与 Host 的默认值不一致')
-  // 客户端快照引用上面那个常量（单一数据源），因此这里断言的是"引用关系"
-  // 而不是重复写一遍字面量——两处各写一个 'off' 反而会漂移。
+  // 客户端快照引用上面那个常量（单一数据源），避免两处字面量漂移。
   assert.match(clientSettings,
     /inspectButtonHideScope:\s*DEFAULT_INSPECT_BUTTON_HIDE_SCOPE/,
     '客户端快照的默认值必须引用 DEFAULT_INSPECT_BUTTON_HIDE_SCOPE，避免与判据模块漂移')

@@ -19,8 +19,8 @@ import { deriveSettingsCardState } from '../src/client/settings-card-state.ts'
  * 构造一组设置值。
  *
  * 前三个是位置参数（既有用例都这么用）；高度两项用可选的第四参数给出，
- * 默认 `auto-expand` + 有上限；三维收起用可选的第五参数给出，默认
- * `group + always`——与用户指定的默认组合一致，因此既有用例无需改动。
+ * 测试夹具默认 `auto-expand` + 有上限，用于隔离门控测试；新配置的产品默认值是 off。
+ * 三维收起用可选的第五参数给出，默认 `group + always`——与用户指定的默认组合一致。
  * @param {boolean} groupAutoExpand - 大段开关。
  * @param {boolean} reasoningAutoExpand - 思考行开关。
  * @param {boolean} toolAutoExpand - 工具行开关；默认与思考行同开。

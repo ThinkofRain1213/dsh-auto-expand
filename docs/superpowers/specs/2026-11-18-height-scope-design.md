@@ -38,11 +38,11 @@
 
 | 值 | 中文 | 精确行为 |
 |---|---|---|
-| `'off'` | 关闭自定义高度 | 当前组与历史组都使用官方高度，不写自定义样式 |
-| `'auto-expand'`（默认） | 仅自动展开 | 仅当总开关开启且处于当前自动展开窗口时应用；历史组不应用 |
+| `'off'`（默认） | 关闭自定义高度 | 当前组与历史组都使用官方高度，不写自定义样式 |
+| `'auto-expand'` | 仅自动展开 | 仅当总开关开启且处于当前自动展开窗口时应用；历史组不应用 |
 | `'all'` | 全部应用 | 当前组和历史组都应用，**不受自动展开总开关限制** |
 
-默认 `'auto-expand'` 与旧 `groupHeightHistory: false` 的行为一致；`'all'` 同时覆盖旧 `groupHeightHistory: true` 和本次新要求的“总开关关闭仍可对历史组生效”。
+2026-11-21 按用户当前配置把新配置默认改为 `'off'`。旧配置中显式 `groupHeightHistory: false` 仍迁移为 `'auto-expand'`，`true` 仍迁移为 `'all'`。
 
 ## 5. 设置页排列与门控
 
@@ -105,15 +105,17 @@
 
 ### 7.1 为什么不能只给新字段加 schema 默认值
 
-若旧配置为 `groupHeightHistory: true` 且新字段缺失，schema 直接默认 `'auto-expand'` 会遮蔽旧值，使用户的历史应用选择被错误降级。
+若旧配置为 `groupHeightHistory: true` 且新字段缺失，给新字段加任何 schema 默认值都会遮蔽旧值，使用户的历史应用选择被错误覆盖。
 
 ### 7.2 迁移规则
 
-- 新字段在 schema 中允许缺失；客户端默认值为 `'auto-expand'`。
+- 新字段在 schema 中允许缺失；客户端新配置默认值为 `'off'`。
+- 旧 `groupHeightHistory` 也不设 schema 默认值，以区分显式旧值与完全缺失。
 - 读取顺序：
   1. 有 `groupHeightMode` → 使用新值。
   2. 否则 `groupHeightHistory === true` → 使用 `'all'`。
-  3. 否则 → 使用 `'auto-expand'`。
+  3. 否则 `groupHeightHistory === false` → 使用 `'auto-expand'`。
+  4. 两者都缺失 → 使用新默认 `'off'`。
 - 新字段写入后优先于旧字段；旧数据可以保留，不做删除或破坏性格式转换。
 - Host/Client 类型、schema、读取与相等比较同步更新；旧字段只用于迁移读取，不再出现在设置页。
 
@@ -126,7 +128,7 @@
 - `'auto-expand'` 只在总开关开启且当前窗口内生效，历史组不生效。
 - `'all'` 在总开关关闭、历史组、当前组、`capped=true` 时均生效；`capped=false` 仍不干预。
 - 100% 与官方逐像素一致，无上限同时给出 `overflow-y: visible`。
-- 旧 `history=false` → `'auto-expand'`，旧 `history=true` → `'all'`，新字段优先。
+- 旧 `history=false` → `'auto-expand'`，旧 `history=true` → `'all'`，两者缺失 → 新默认 `'off'`，新字段优先。
 
 ### 8.2 设置页
 

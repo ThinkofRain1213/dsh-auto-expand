@@ -61,10 +61,10 @@ test('未知取值回落到 off（旧存档 / 字段缺失）', () => {
   }
 })
 
-test('取值列表：三个、顺序固定、默认 off', () => {
+test('取值列表：三个、顺序固定、默认 all', () => {
   assert.deepEqual([...INSPECT_BUTTON_HIDE_SCOPES], ['off', 'current', 'all'])
   assert.equal(new Set(INSPECT_BUTTON_HIDE_SCOPES).size, 3)
-  assert.equal(DEFAULT_INSPECT_BUTTON_HIDE_SCOPE, 'off')
+  assert.equal(DEFAULT_INSPECT_BUTTON_HIDE_SCOPE, 'all')
 })
 
 // ── 包裹层透传契约 ──────────────────────────────────────────────────────

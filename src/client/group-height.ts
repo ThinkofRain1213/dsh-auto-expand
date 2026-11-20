@@ -62,8 +62,8 @@ export type GroupHeightMode = 'off' | 'auto-expand' | 'all'
 /** 应用范围字段名。 */
 export const GROUP_HEIGHT_MODE_FIELD = 'groupHeightMode'
 
-/** 默认应用范围：仅自动展开（等价旧的 `history: false`）。 */
-export const DEFAULT_GROUP_HEIGHT_MODE: GroupHeightMode = 'auto-expand'
+/** 默认应用范围：关闭自定义高度（2026-11-21 按用户当前配置指定）。 */
+export const DEFAULT_GROUP_HEIGHT_MODE: GroupHeightMode = 'off'
 
 /** 是否不限制高度（无上限）。 */
 export const GROUP_HEIGHT_UNLIMITED_FIELD = 'groupHeightUnlimited'

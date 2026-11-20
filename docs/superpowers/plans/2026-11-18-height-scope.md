@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 新枚举固定为 `'off' | 'auto-expand' | 'all'`，默认 `'auto-expand'`；旧 `history=false → auto-expand`、`history=true → all`。
+- 新枚举固定为 `'off' | 'auto-expand' | 'all'`；2026-11-21 起新配置默认 `'off'`，显式旧 `history=false → auto-expand`、`history=true → all`，完全缺失才使用新默认。
 - 新字段不带 schema 默认值；已验证 schemastery 缺省时返回 `undefined`，不能遮蔽旧布尔值。
 - 高度段顺序固定为 **自定义高度应用范围 → 展开高度（%）→ 不限制高度**（2026-11-20 真机验收后修正）。
 - `'all'` 在总开关关闭时仍可对历史组生效；`'off'` 永不写自定义高度；`'auto-expand'` 只保留旧当前窗口行为。
@@ -42,7 +42,7 @@
   - `GROUP_HEIGHT_MODES = ['off', 'auto-expand', 'all'] as const`
   - `type GroupHeightMode = 'off' | 'auto-expand' | 'all'`
   - `GROUP_HEIGHT_MODE_FIELD = 'groupHeightMode'`
-  - `DEFAULT_GROUP_HEIGHT_MODE = 'auto-expand'`
+  - `DEFAULT_GROUP_HEIGHT_MODE = 'off'`（2026-11-21 起）
   - `GroupHeightInput` 以 `mode: GroupHeightMode` 取代 `history: boolean`，其余输入不变
   - `groupHeight(input: GroupHeightInput): GroupHeightStyle | null`
 
@@ -91,7 +91,7 @@ git commit -m "feat: 增加自定义高度三档判据"
   - Client `AutoExpandSettings.groupHeightMode: GroupHeightMode`（移除 `groupHeightHistory`）。
   - Host raw settings/Config 允许 `groupHeightMode: GroupHeightMode | undefined`，保留旧 `groupHeightHistory` 仅作迁移来源。
   - Client `ConfigFormLike` 的读取值允许旧可选 `groupHeightHistory?: boolean`。
-  - 读取优先级：`groupHeightMode ?? (groupHeightHistory === true ? 'all' : 'auto-expand')`。
+  - 读取优先级：新字段 → 显式旧 true→all / false→auto-expand → 两者缺失用新默认 off。
 
 - [x] **Step 1: 写真实 schema/快照迁移失败测试**
 
@@ -99,7 +99,7 @@ git commit -m "feat: 增加自定义高度三档判据"
 - Host `Config({})` 的 `groupHeightMode.get() === undefined`。
 - Host `Config({ groupHeightHistory: true })` 保留旧 true，新字段仍为 `undefined`；三个新枚举值均可解析。
 - Host 从 Task 1 的纯模块导入三档列表与默认值，不复制第二份枚举。
-- Client 缺新字段 + `history=true` → `'all'`；`history=false` → `'auto-expand'`；两者缺失 → `'auto-expand'`。
+- Client 缺新字段 + `history=true` → `'all'`；`history=false` → `'auto-expand'`；两者缺失 → 新默认 `'off'`。
 - 新字段为 `'off'` 时优先于旧 `history=true`。
 - `setAutoExpandSetting(GROUP_HEIGHT_MODE_FIELD, 'all')` 写回 Host。
 - 快照相等比较包含 `groupHeightMode`，不再比较已移除的旧字段。
@@ -110,7 +110,7 @@ Expected: 因新字段/迁移逻辑缺失而失败。
 
 - [x] **Step 2: 实现 Host schema 与 Client 迁移**
 
-Host 新字段使用 `z.union([...GROUP_HEIGHT_MODES]).volatile()`，**不得加 `.default()`**；旧布尔字段保留用于旧配置读取。Client `DEFAULT_SETTINGS` 使用 `'auto-expand'`，读取与 equality 替换为新字段。
+Host 新字段使用 `z.union([...GROUP_HEIGHT_MODES]).volatile()`，**不得加 `.default()`**；旧布尔字段保留用于旧配置读取，也不加默认值以区分显式 false 与完全缺失。Client `DEFAULT_SETTINGS` 使用 `'off'`，读取与 equality 替换为新字段。
 
 - [x] **Step 3: 更新 AutoGroupSeat 入参与契约测试**
 

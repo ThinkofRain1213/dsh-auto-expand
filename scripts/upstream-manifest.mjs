@@ -21,17 +21,23 @@
 /** 上游包与其源码根（相对 checkout 根目录）。 */
 export const PACKAGES = {
   '@deepseek-ai/dsh-client-ui-chat': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.1',
     sourceRoot: 'packages/client/ui-chat/src/client',
   },
   '@deepseek-ai/dsh-client-ui-conversation': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.1',
     sourceRoot: 'packages/client/ui-conversation/src/client',
   },
 }
 
-/** 记录的上游 commit（= 克隆时对照的 checkout HEAD）。 */
-export const UPSTREAM_COMMIT = 'ddac96760b'
+/**
+ * 记录的上游标识。
+ *
+ * 0.3.0-rc.1 这一轮对照的是**发布到 npm 的包内源码**（没有 git checkout），
+ * 因此这里记的是 DSH 版本号而不是 commit。有源码 checkout 时 `drift:record`
+ * 会用 checkout 的 HEAD 覆盖它。
+ */
+export const UPSTREAM_COMMIT = 'dsh-v0.3.0-rc.1'
 
 /**
  * 每个克隆文件的上游出处。

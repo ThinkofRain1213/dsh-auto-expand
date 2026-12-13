@@ -2,9 +2,18 @@
  * 克隆自 `chat/MessageItem.module.css`（`.userRow`）与
  * `chat/MessageIconActions.module.css`（图标行样式）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.1
  *
  * 只保留 pending bubble 与它的 IconActions 行用到的类。
+ *
+ * 0.3.0-rc.1 跟进：`.actions[data-clock='end'] .action svg` 从 17px 改为 16px
+ * 并加 `flex: none`（上游把"assistant 完成行两像素加成"改成与正文同一个增量）。
+ *
+ * 未跟进（插件结构里不存在，照搬会是死规则）：
+ *   - `[data-actions-reveal='hover']` 一族选择器：该属性由官方 `TurnTailNodeView`
+ *     写在 Turn 尾部行上，插件渲染的 pending 行不带它。
+ *   - `.actions:has([data-action-ongoing])`：`data-action-ongoing` 由 slot 条目
+ *     的控制项给出，插件的 IconActions 内没有这种控制。
  */
 
 /* 用户消息把气泡与操作行右对齐。 */
@@ -81,8 +90,9 @@
 }
 
 .actions[data-clock='end'] .action svg {
-  width: calc(17px + var(--dsh-content-font-delta, 0px));
-  height: calc(17px + var(--dsh-content-font-delta, 0px));
+  flex: none;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
 }
 
 @media (hover: hover) {

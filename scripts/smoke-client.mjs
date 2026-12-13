@@ -61,7 +61,7 @@ const requireShim = (id) => {
     const create = (type, props) => ({ type, props })
     return { jsx: create, jsxs: create, Fragment: 'Fragment' }
   }
-  if (id === '@deepseek-ai/dsh-client-ui-primitives') {
+  if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
     // 图标与 Markdown 等原语：全部返回一个惰性桩组件。
     const Stub = () => null
     return new Proxy({}, {
@@ -188,7 +188,8 @@ if (localeDicts[0].ns !== 'autoExpand') throw new Error(`字典命名空间不�
 const PLATFORM = [
   'react',
   'react/jsx-runtime',
-  '@deepseek-ai/dsh-client-ui-primitives',
+  // 0.3.0-rc.1 起官方把浏览器侧原语拆到 `/client` 子路径导出。
+  '@deepseek-ai/dsh-client-ui-primitives/client',
   '@deepseek-ai/dsh-client-store',
 ]
 for (const id of PLATFORM) {

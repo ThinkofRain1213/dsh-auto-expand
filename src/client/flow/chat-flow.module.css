@@ -1,12 +1,33 @@
 /**
- * 克隆自 `chat/ChatView.module.css`（265 行）中与 flow 行相关的部分。
+ * 克隆自 `chat/ChatView.module.css` 中与 flow 行相关的部分。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.1
  *
  * 只保留 `AutoNodeSeat`、`AutoFlow`（RunningStatus / RunningWhaleTail）用到的类。
  * 选择器里的 `.column` 依赖 `ChatView` 的列容器，本插件不替换 `ChatView`，
  * 因此这些规则通过 `[data-slot="conversation.chat.flow"]` 与 `:global` 生效，
  * 与官方一致。
+ *
+ * 0.3.0-rc.1 跟进：
+ *   1. `.running` 加 `user-select: none`：状态行不是可选择的正文。
+ *   2. 新增「process 行之后的用户气泡取 12px」的间距规则。插件渲染的行带的是
+ *      插件自己的哈希类名，官方那条规则命中不了它们，必须在这里给出同样的值。
+ *
+ * 未跟进（及原因）：
+ *   - `@property --dsh-chat-flow-gap`：官方 `ChatView.module.css` 仍在运行并注册
+ *     该属性（`inherits: false`），插件无需重复声明。本文件每条规则都在**同一个
+ *     元素**上写与读这个变量，是否注册行为相同。
+ *   - `[data-chat-flow-kind="question-reply"]` 的间距规则：0.3.0-rc.1 的
+ *     `ChatNodeDataMap` 里没有这个节点类型（全源码只有 `ChatView.module.css`
+ *     提到它），插件渲染不出这种行。
+ *   - `.column[data-input-fold] .running { animation-duration: 0s }`：0.3.0-rc.1
+ *     源码里没有任何地方设置 `data-input-fold`，属预置样式。
+ *   - `.frame` / `.root` / `.scroll` / `.column` / `.older` / `.asideSlot` /
+ *     `.toBottomSlot` 等不属于 flow 行，原本就不在摘取范围内。
+ *
+ * 顺带补齐的既有偏差：12px response 规则此前缺上游的
+ * `:not(:has(> [data-slot="conversation.chat.node"] > [data-chat-steering-batch]))`，
+ * 会让紧跟 steering-batch-start 行的回复盖掉 44px 尾部槽位。
  */
 
 /* Settled-flow 身份边界。在成为虚拟化器的自然测量/挂载单元前保持中性，
@@ -28,7 +49,27 @@
 }
 
 :global([data-slot="conversation.chat.flow"]) > [data-chat-group-part="response"]:not([hidden]):not(:empty)
-  + :not([hidden]):not(.flowItem:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty))):not(.running) {
+  + :not([hidden]):not(.flowItem:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty))):not(.running):not(:has(> [data-slot="conversation.chat.node"] > [data-chat-steering-batch])) {
+  --dsh-chat-flow-gap: 12px;
+}
+
+/* 0.3.0-rc.1 新增：process 行（组头，以及压缩/命令/上下文/重试/错误/超限行）
+   之后的用户气泡取 12px 的 response 间距。上游同一规则里还有 `question-reply`
+   选择器，本版没有该节点类型，未跟进。 */
+:global([data-slot="conversation.chat.flow"])
+  > :is(
+    [data-chat-group-key],
+    .flowItem:is(
+      [data-chat-flow-kind="compaction"],
+      [data-chat-flow-kind="manual-compaction"],
+      [data-chat-flow-kind="command"],
+      [data-chat-flow-kind="context"],
+      [data-chat-flow-kind="model-retry"],
+      [data-chat-flow-kind="turn-error"],
+      [data-chat-flow-kind="turn-max-tokens"]
+    )
+  ):not([hidden])
+  + .flowItem[data-chat-flow-kind="user"] {
   --dsh-chat-flow-gap: 12px;
 }
 
@@ -118,6 +159,8 @@
   color: var(--dsw-alias-label-deep-diving);
   font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
   line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Session 停止运行后、该 Turn 的动作行到达前，状态隐身占住槽位，

@@ -2,13 +2,13 @@
 
 DSH 插件：让**正在进行的**工作过程默认可见。
 
-> 目标版本 DSH `0.2.2`（`engines.dsh` 限定在 `0.2.2.x`）。
+> 目标版本 DSH `0.3.0`（`engines.dsh` 限定在 `0.3.0.x`）。
 > 插件通过**原地包裹**官方渲染组件工作，不重新注册任何 slot；
 > 所有包裹失败都会静默降级为官方行为，绝不让 DSH 崩溃。
 
 ## 安装
 
-需要 DSH `>=0.2.2-rc.1 <0.2.3`（0.2.2 这一条线）。
+需要 DSH `>=0.3.0-rc.1 <0.3.1`（0.3.0 这一条线）。
 
 ```bash
 dsh plugin add dsh-auto-expand
@@ -249,10 +249,12 @@ DSH 默认把工作过程折叠成三层：
 
 ## 目标版本
 
-- DSH `0.2.2-rc.2`（`engines.dsh` 为 `>=0.2.2-rc.1 <0.2.3`）
-- 源码的开发与测试基线是 `0.2.2-rc.2`（`devDependencies` 固定该版本）。
-  `engines.dsh` 仍允许 rc.1——运行时兼容（差异只在类型面），但不要拿 rc.1 的
-  依赖树跑 `tsc`：rc.2 才有的类型（如 `RunningProcessActivity`）会缺失。
+- DSH `0.3.0-rc.1`（`engines.dsh` 为 `>=0.3.0-rc.1 <0.3.1`）
+- 源码的开发与测试基线是 `0.3.0-rc.1`（`devDependencies` 固定该版本），
+  React 19 与 `@deepseek-ai/cordis` 4.2 也跟随该版本。
+- 0.3.0 起客户端包把浏览器侧入口拆到 `/client` 子路径
+  （`@deepseek-ai/dsh-client-ui-primitives/client` 等），本插件的 import 与
+  `declare module` 增强都指向该子路径。
 - 依赖 `@deepseek-ai/dsh-client-ui-chat` 与 `@deepseek-ai/dsh-client-ui-tool`
   的内部渲染结构；上游若改动需同步克隆组件（见各文件头部的上游版本记录）
 - 升级上游后先跑 `pnpm drift`：它逐文件比对克隆来源，0 漂移才能放心升级

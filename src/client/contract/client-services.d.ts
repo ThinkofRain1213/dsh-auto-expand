@@ -22,7 +22,7 @@
  *  - `ui-settings/src/client/config-form.ts`（`ConfigForms.get`）
  *  - `ui-plugin-manager/src/client/slot-contract.ts`（`plugins.bundle.config`）
  */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** 表单快照里本插件关心的部分（只取 `value`，其余字段不使用）。 */
 export interface ConfigFormSnapshot<T> {

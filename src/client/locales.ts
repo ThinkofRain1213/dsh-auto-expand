@@ -24,7 +24,7 @@
  * - 三个开关的标题动词统一为「自动展开」/ `Auto-expand`；
  * - 时机的四个选项，思考与工具**共用同一套文案**。
  */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** 设置卡片的 locale 命名空间。 */
 export const SETTINGS_NS = 'autoExpand'
@@ -141,7 +141,7 @@ export const en = {
 /** 本命名空间的文案键。 */
 export type SettingsKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** 本插件设置卡片的文案。 */
     autoExpand: SettingsKey

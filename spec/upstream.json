@@ -1,16 +1,16 @@
 {
   "$comment": "由 `pnpm drift:record` 生成。记录每个克隆文件在上游 checkout 里的内容哈希。",
-  "commit": "ddac96760b",
-  "generatedAt": "2026-11-12T03:46:15.787Z",
+  "commit": "dsh-v0.3.0-rc.1",
+  "generatedAt": "2026-12-13T06:19:25.334Z",
   "packages": {
     "@deepseek-ai/dsh-client-ui-chat": {
-      "version": "0.2.2-rc.2",
-      "recorded": "0.2.2-rc.2",
+      "version": "0.3.0-rc.1",
+      "recorded": "0.3.0-rc.1",
       "sourceRoot": "packages/client/ui-chat/src/client"
     },
     "@deepseek-ai/dsh-client-ui-conversation": {
-      "version": "0.2.2-rc.2",
-      "recorded": "0.2.2-rc.2",
+      "version": "0.3.0-rc.1",
+      "recorded": "0.3.0-rc.1",
       "sourceRoot": "packages/client/ui-conversation/src/client"
     }
   },
@@ -22,7 +22,7 @@
         {
           "source": "ui-chat:chat/AssistantMarkdown.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-07f1fde40b63cfa4723bd049692d2e8ed705a3223ff67cfe6584e65f11a46e51"
+          "sha256": "sha256-ad9b5dae651f46313a9e82199ee5abba8b5f6113f0114ce7a6abe81f844a6114"
         }
       ]
     },
@@ -33,7 +33,7 @@
         {
           "source": "ui-chat:chat/AssistantMarkdown.module.css",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-9af7645e8ce615e9e8acdc0be78653684a94520b3b01388773eac2f72980747a"
+          "sha256": "sha256-0cf666da47d30b8ef88f0cf216277b5e7263813add3879a9bd3082e7a7f1467c"
         }
       ]
     },
@@ -44,7 +44,7 @@
         {
           "source": "ui-chat:chat/AssistantNodeView.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-0bedaacc01cdb134bdccced4690904d4a43ea3134739221f3f589b091ab9d922"
+          "sha256": "sha256-e2db453535c8ea26f610370441edd2b59036b811a970a1785ecba7f0b04398b3"
         }
       ]
     },
@@ -55,7 +55,7 @@
         {
           "source": "ui-chat:chat/ReasoningRow.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-5ff9e4f02929bf58ce091b1a0f009753685336b0437b8af4684c3a23a31f651d"
+          "sha256": "sha256-a70acff24c1ded8146c6a88bce9a3c59ffcc208dec789b94cafb7a3d8d215990"
         }
       ]
     },
@@ -88,7 +88,7 @@
         {
           "source": "ui-chat:markdown-labels.ts",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-ecb76d9db853ca785b532001c31df3be7d60f98e5bcd221b28196a18db94600a"
+          "sha256": "sha256-57bcdef738b0ae27adee2a0b251e104951ea265728eb14d5d96f94cba777c85c"
         }
       ]
     },
@@ -99,7 +99,7 @@
         {
           "source": "ui-chat:chat/ChatFlow.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-7d096c93bb080a46f591f4ac1347348610690aa49d4b230ce56e559e506c122f"
+          "sha256": "sha256-b59efa758483b71de82be7476df0454e9c0d227a6d7a43229ddd718643b972cf"
         }
       ]
     },
@@ -110,7 +110,7 @@
         {
           "source": "ui-chat:chat/ChatGroupSeat.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-d0f5ef09ee926c4aaf906413e05d64bbf567af8a7983c85b3d7b525a1d55bd1c"
+          "sha256": "sha256-21063c9f1af05bfbbcee34226ce2ab2354650f8376580fe3f296400f805c608e"
         }
       ]
     },
@@ -121,7 +121,7 @@
         {
           "source": "ui-chat:chat/ChatGroupSeat.module.css",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-3588ae0f5ab150632e529ffdbdc0883fdab939f1b46ab7bb03b35130297ac8d1"
+          "sha256": "sha256-169ca7d785be47b069aecca6777202ab88a18b894cc6b8ba5dc1275c0ef9c7e4"
         }
       ]
     },
@@ -132,7 +132,7 @@
         {
           "source": "ui-chat:chat/ChatNodeSeat.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-e3184a591fb0e2d71f6cf64031a36a4a6599edc90c15dd9ed55357d16e7ea754"
+          "sha256": "sha256-68836057a33b333e3dfd1ce49a00768eededd1ba0dae8db26b672373e21a2c64"
         }
       ]
     },
@@ -154,7 +154,7 @@
         {
           "source": "ui-chat:chat/use-process-scroll.ts",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-3178e93c8ffec6274444dd700b6959d9f6d932db04c22d6483cde62baff47b56"
+          "sha256": "sha256-d00fcb83dc80974b399d890506c877960f808cc86a72826e3bd95c1cafc04395"
         }
       ]
     },
@@ -187,7 +187,7 @@
         {
           "source": "ui-chat:chat/message-chrome.ts",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-861a573c299317e5359f735a1c33381f93537e286a1b4fbd6ad0a0c01c98629a"
+          "sha256": "sha256-5a6c83b48f4219b4c96d558f6177b4a3135a69c17b2ef714847ca2b7fd459271"
         }
       ]
     },
@@ -198,7 +198,7 @@
         {
           "source": "ui-chat:chat/RunningStatus.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-53971b4e146b701d5a11e9473df79dea51934079f771597af2af7f831d746a20"
+          "sha256": "sha256-9e3faed8b6244d33ae6d6b8076a11ca05689489dbaf5616acc7bd2aca3543a4f"
         }
       ]
     },
@@ -220,7 +220,7 @@
         {
           "source": "ui-chat:chat/MessageIconActions.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-c2aad02ac677070772e22ba9e8a26ea91aa69a73cd242879ba18287a8b3fe6b8"
+          "sha256": "sha256-16e5c595abd1de2098351182644f7181183daa4ab04f58aae0ba3a38351d9775"
         }
       ]
     },
@@ -231,7 +231,7 @@
         {
           "source": "ui-chat:chat/MessageItem.tsx",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-b337fd86608b7c22406f794024af8bdc011bd0c51bfd16c575c3b1e7f8aa3d4e"
+          "sha256": "sha256-871298b508acef58bfc4dd873e1481d2313f8a423ee5ceecbaff11433c1bcf78"
         }
       ]
     },
@@ -242,12 +242,12 @@
         {
           "source": "ui-chat:chat/MessageItem.module.css",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-1cc9a7e2e8b6b1f70e8d512332dfc5d73c4e4bdc2d15edf85f3545acfbe1b564"
+          "sha256": "sha256-0f90102ab41429374f3b1ed89f3c954b986e79976a40881dc78d7f02bf9e9665"
         },
         {
           "source": "ui-chat:chat/MessageIconActions.module.css",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-a54995e5b62a776f619e034296fd59966a3940fc3768175e497cff256b045882"
+          "sha256": "sha256-59cdf1e4350a1fc2a08a86257c93ff65d878a3770244240d08cb4e83160a0722"
         }
       ]
     },
@@ -258,7 +258,7 @@
         {
           "source": "ui-chat:chat/ChatView.module.css",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-f87d78461c8b5c9d6416fc32b37b5e84864f6595f1bd9354318fb8d9e0c4d7b3"
+          "sha256": "sha256-cdbc4555d4a91b00590df9a3d4d81072e19cce5e433f55261fa254b96c3d83a3"
         }
       ]
     },
@@ -274,17 +274,17 @@
         {
           "source": "ui-chat:chat/flow-motion.ts",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-45bf466a06d0b1cb5b148fef5d0fa0ea755719628b435309d568a3fcc83845a5"
+          "sha256": "sha256-e95c44bc895c37d2835b2de100f06c97b09d53ca73e94b6ed1d1a396e1de319c"
         },
         {
           "source": "ui-chat:chat/step-process.ts",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-9a0b117d4adae19137cf2ed5e5dcfa2c3070733fe5b68a7e65626a409d3d2d36"
+          "sha256": "sha256-bf2b42fca95f2a2ab5dde049ad7cba17944d9e96cfd4f5f67df8855ab8cd84c2"
         },
         {
           "source": "ui-chat:chat/message-chrome.ts",
           "package": "@deepseek-ai/dsh-client-ui-chat",
-          "sha256": "sha256-861a573c299317e5359f735a1c33381f93537e286a1b4fbd6ad0a0c01c98629a"
+          "sha256": "sha256-5a6c83b48f4219b4c96d558f6177b4a3135a69c17b2ef714847ca2b7fd459271"
         }
       ]
     },

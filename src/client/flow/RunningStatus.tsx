@@ -1,7 +1,7 @@
 /**
  * 克隆自 `chat/RunningStatus.tsx`。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.1
  *
  * 逐字保留（含 `RunningWhaleTail`），仅改 import 路径。这是 flow 尾部的
  * 运行指示器，与折叠策略无关，必须与官方完全一致。
@@ -12,7 +12,7 @@
  *     这样 Turn 的动作行接替它时尾部不会抖动。
  */
 import { memo, useEffect, useState } from 'react'
-import { TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { formatRunDuration, LIVE_RUN_CLOCK_INTERVAL_MS } from './flow-utils.ts'
 import { RunningWhaleTail } from './RunningWhaleTail.tsx'

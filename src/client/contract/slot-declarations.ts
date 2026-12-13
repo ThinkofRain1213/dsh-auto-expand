@@ -15,7 +15,7 @@
  * `packages/client/ui-plugin-manager/src/client/slot-contract.ts`
  * （搜索 `'plugins.bundle.config'`）。
  */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /**
  * 插件页配置区的 owner props。
@@ -26,7 +26,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
  */
 export interface PluginConfigViewProps {}
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /**
      * 某个 bundle 自己的配置区，按 bundle 包名分派，渲染在该 bundle 页面上

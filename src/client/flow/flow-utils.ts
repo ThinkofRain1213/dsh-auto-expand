@@ -4,8 +4,7 @@
  * 这些函数在官方包里没有从 `@deepseek-ai/dsh-client-ui-chat/client` 导出，
  * 只能在此重实现。每个函数都标注了官方出处与上游 commit，便于升级时对照。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1
- * commit：66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.1
  */
 import type { RenderEntry } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ProcessActivitySummary } from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -66,6 +65,41 @@ export function processTitle(
   }
   const title = [first, ...labels.slice(1).map(continuation)].join(t('message.stepProcess.comma'))
   return summary.counts.length > 3 ? t('message.stepProcess.more', { title }) : title
+}
+
+/**
+ * 克隆自 `chat/step-process.ts`（0.3.0-rc.1 新增）。
+ *
+ * 判断一轮是否把 step 运行摆在 group 标题后面（而不是平铺）。
+ * Detailed 模式会让正在运行的一轮、以及下一次输入前最新完成的一轮保持平铺。
+ * @param grouping - 工作详情模式下的 step 分组方式。
+ * @param turnOpen - 该轮是否仍在运行。
+ * @param deferCollapse - 最新完成的一轮是否保持平铺直到下一次输入。
+ * @returns step 运行是否渲染为 group 标题。
+ */
+export function stepRunsGrouped(
+  grouping: 'collapsed' | 'history' | 'none',
+  turnOpen: boolean,
+  deferCollapse: boolean,
+): boolean {
+  return grouping === 'collapsed' || (grouping === 'history' && !turnOpen && !deferCollapse)
+}
+
+/**
+ * 克隆自 `chat/step-process.ts`（0.3.0-rc.1 新增）。
+ *
+ * 在没有工具运行时给打开中的 group 起标题：先报请求分析，之后报已完成的工作与下一步。
+ * @param summary - 该区间的排名活动与阶段证据。
+ * @param t - Chat 命名空间翻译函数。
+ * @returns 不含 detail 的运行中标题。
+ */
+export function thinkingTitle(
+  summary: ProcessActivitySummary,
+  t: (key: string, params?: Record<string, unknown>) => string,
+): string {
+  const first = summary.counts[0]
+  if (first === undefined || first.kind === 'context') return t('message.stepProcess.thinking')
+  return t('message.stepProcess.thinkingNext', { title: processTitle(summary, t) })
 }
 
 /**

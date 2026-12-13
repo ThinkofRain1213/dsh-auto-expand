@@ -1,7 +1,7 @@
 /**
  * 克隆自 `chat/MessageIconActions.tsx` 中 pending bubble 用到的部分。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.1
  *
  * pending bubble 只用到"时钟 + 复制"这一条 actions 行，不带 branch / usage。
  * 因此这里只保留 `text` / `time` / `clock` / `className` 四个输入，去掉
@@ -12,7 +12,7 @@
  */
 import {
   IconCheckOutlineRegular, IconCopyOutlineRegular, Tooltip, useClipboardCopy,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { formatMessageClock } from './message-chrome.ts'
 import { useCalendarDay } from './use-calendar-day.ts'

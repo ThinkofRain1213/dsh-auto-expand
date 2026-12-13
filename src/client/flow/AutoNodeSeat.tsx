@@ -1,7 +1,7 @@
 /**
  * 克隆自 `chat/ChatNodeSeat.tsx`（174 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.1
  *
  * 修改点（仅一处）：
  *   - 由 `AutoFlow` 分发到本插件自己的 `AutoAssistantNodeView`（在 `renderSlot`
@@ -11,7 +11,7 @@
  * 机制、以及 `data-*` 属性。第一层不属本插件范围，必须与官方完全一致。
  */
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { JsonBlock } from '@deepseek-ai/dsh-client-ui-primitives'
+import { JsonBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
   ConversationLocationDataStore, ConversationTurnDataMap,
@@ -22,7 +22,7 @@ import type {
 import type { ChatNode } from '../contract/chat-nodes.ts'
 import type { ChatNodeStore } from '../contract/snapshot.ts'
 import { hasAssistantReplyContent, isAtOrOutside, turnProcessAlwaysOpen, turnProcessOpen } from '../contract/chat-contract.ts'
-import { hiddenOrCollapsing } from './flow-utils.ts'
+import { hiddenOrCollapsing, stepRunsGrouped } from './flow-utils.ts'
 import css from './chat-flow.module.css'
 
 /** `ChatNodeSeat` 的 props：owner 份额 + flow 层传入的座位。 */
@@ -66,7 +66,7 @@ function turnOf(node: ChatNode | undefined): number | undefined {
  */
 export const AutoNodeSeat = memo(function AutoNodeSeat({
   nodeKey, groupPart, useChatNode, useChatNodeProcess, usePresentation,
-  cwd, openFile, inspectCall, forkAt,
+  cwd, openFile, inspectCall, inspectRequest, forkAt,
   loadImage, useStore, actions, renderSlot, t, useChatNodeBottom, deferCollapse, useGroupAction,
 }: AutoNodeSeatProps) {
   const bottom = useChatNodeBottom(nodeKey)
@@ -135,17 +135,24 @@ export const AutoNodeSeat = memo(function AutoNodeSeat({
   const revealProcess = useCallback(() => {
     if (processMember) setOpen(true)
   }, [processMember, setOpen])
+  const truncatedLabel = useCallback((total: number) => t('json.truncated', { total }), [t])
   const wrapperRef = useGroupAction(processHidden, revealProcess)
   const [disclosureReset] = useState(() => createSnapshotStore(0))
   const turnData = turnDataOf(routedNode)
   const hookContext = useMemo<ChatNodeHookContext>(
-    () => ({ turnData, disclosureReset, useGroupAction }), [turnData, disclosureReset, useGroupAction],
+    () => ({ turnData, disclosureReset, useGroupAction, usePresentation }),
+    [turnData, disclosureReset, useGroupAction, usePresentation],
   )
   useEffect(() => {
     if (processMember && processHidden && wrapperRef.current !== null && hiddenOrCollapsing(wrapperRef.current)) {
       disclosureReset.set(disclosureReset.getSnapshot() + 1)
     }
   }, [processMember, processHidden, wrapperRef, disclosureReset])
+  const turnOpen = routedNode?.location.kind === 'turn' || routedNode?.location.kind === 'step'
+    ? routedNode.location.turn.status === 'open'
+    : false
+  const stepRunsGroupedHere = usePresentation(policy =>
+    stepRunsGrouped(policy.stepGrouping, turnOpen, bottom === true && deferCollapse))
   const owner = useMemo<ChatNodeOwnerProps | null>(() => node === undefined
     ? null
     : {
@@ -153,12 +160,14 @@ export const AutoNodeSeat = memo(function AutoNodeSeat({
       cwd,
       openFile,
       inspectCall,
+      inspectRequest,
       forkAt,
       loadImage,
       turnProcess,
+      stepRunsGrouped: stepRunsGroupedHere,
     }, [
-    node, groupPart, cwd, openFile, inspectCall, forkAt,
-    loadImage, turnProcess,
+    node, groupPart, cwd, openFile, inspectCall, inspectRequest, forkAt,
+    loadImage, turnProcess, stepRunsGroupedHere,
   ])
   if (routedNode === undefined || owner === null) return null
   // 运行时按 Node 的判别式分派：每个 Node 的判别式就是与它一起传入的 keyed
@@ -186,7 +195,7 @@ export const AutoNodeSeat = memo(function AutoNodeSeat({
           <JsonBlock
             label={t('message.unknownSurface', { type: routedNode.kind })}
             payload={routedNode.data}
-            truncatedLabel={total => t('json.truncated', { total })}
+            truncatedLabel={truncatedLabel}
           />
         ),
       })}

@@ -4,6 +4,76 @@
 （兼容范围只由 `package.json` 的 `engines.dsh` 表达）。历史版本号与 DSH 版本
 形式上相似只是巧合，二者没有对齐关系。详见 README 的「版本策略」。
 
+## [0.4.0] — 2026-12-13
+
+跟进 DSH `0.3.0-rc.1`（**不再支持 0.2.2 线**，因此按版本策略进 minor）。
+
+### 上游变更面
+
+我们引用的 30 个上游来源（`ui-chat` / `ui-conversation`）里，rc.2 → 0.3.0-rc.1
+有 **19 个文件变了**。这一轮最大的变化不是某个组件，而是**浏览器/宿主拆包**：
+所有客户端包新增 `/client` 子路径导出，官方源码里的 import 全部改到该子路径。
+
+### 🔧 跟进
+
+- **`/client` 子路径**：插件自身对 `@deepseek-ai/dsh-client-ui-primitives`、
+  `@deepseek-ai/dsh-client-ui-slots` 的 import（含 `declare module` 增强）全部
+  改到 `/client`；构建产物因此 require `.../primitives/client`，`smoke-client`
+  的平台模块清单同步更新。
+- **`inspectRequest`**：0.3.0-rc.1 给 `ChatNodeOwnerProps`、`ChatFlowOwnerProps`
+  新增了必填的 `inspectRequest`（按轮/步打开模型请求的 inspector）。
+  `AutoFlow` → 座位 → owner 全链路下传，漏传直接编译失败。
+- **`ChatNodeHookContext.usePresentation`**：座位下发的 hook context 多了一个
+  `usePresentation`，`AutoNodeSeat` 补上。
+- **`stepRunsGrouped` + thinking 标题**：上游把「step 是否走分组标题」抽成
+  `stepRunsGrouped(grouping, turnOpen, deferCollapse)`，并给打开中的组新增
+  「先报请求分析、再报已完成工作 + 下一步」的 thinking 标题
+  （`message.stepProcess.thinkingNext`）。两个函数克隆到 `flow-utils.ts`，
+  `AutoGroupSeat` 的 `grouped` 判据与运行中标题改用它们；`LiveProcessTitle`
+  相应多一个 `thinking` 字段参与 150ms 去抖比较。
+- **图标重命名**：`IconAgentPresetOutlineRegular` → `IconAgentsOutlineRegular`。
+- **`PresentationInjected` 移除**：上游删掉该接口（`usePresentation` 已由 hook
+  context 提供），`AutoAssistantNodeView` 的注入面不再继承它。
+- **`AssistantMarkdown` 增量**：`truncatedLabel` 提为 `useCallback`；思考块外层
+  容器新增 `.reasoning` 类名（配合 CSS 把空壳间距规则限定到思考包裹层）。
+- **RefObject 放宽**：React 19 类型下 `useGroupAction` / `useFlowHidden` /
+  `useProcessScroll` 返回与接收 `RefObject<T | null>`，`use-process-scroll`
+  克隆的签名同步放宽。
+
+### 🎨 CSS 跟进（4 个文件）
+
+- `AutoAssistantMarkdown.module.css`：宽表格破栏规则整块换成上游新写法
+  （新版不再依赖 `100cqw`，因为 `ChatView .scroll` 去掉了 `container-type`）；
+  `.body > :empty:not([class])` → `.body > .reasoning:empty`。
+- `AutoGroupSeat.module.css`：`.body` 不再发布 `--dsh-chat-flow-gap`（该变量
+  已注册为 `inherits: false`），成员间距与 motion 选择器改用
+  `[data-chat-flow-key]`。
+- `chat-flow.module.css`：`.running` 不可选中；新增「process 行之后的用户气泡
+  取 12px」规则；顺带补上 12px response 规则缺失的 steering-batch 排除项
+  （0.2.2 基线就存在的偏差，会让回复盖掉 44px 尾部槽位）。
+- `pending-bubbles.module.css`：`.actions[data-clock='end']` 图标改为 `flex: none`
+  + 16px（上游取消了完成行 +2px）。
+- 未跟进并已在文件头部注明原因：`question-reply` 间距、`[data-input-fold]`
+  预置样式、`@property --dsh-chat-flow-gap`、`[data-actions-reveal]` 一族。
+
+### 🔧 依赖与基线
+
+- `devDependencies` 十一个 `@deepseek-ai/dsh-*` 包 → `0.3.0-rc.1`
+- `peerDependencies` → `>=0.3.0-rc.1 <0.3.1`
+- `engines.dsh`：`>=0.2.2-rc.1 <0.2.3` → `>=0.3.0-rc.1 <0.3.1`
+- React 跟随上游：`react` / `react-dom` / `@types/react*` → 19（0.3.0-rc.1 的
+  客户端包用 React 19 类型；18 的类型下 `RefObject<T | null>` 无法赋给 ref prop）
+- `@deepseek-ai/cordis`：`4.1.0` → `4.2.0`（0.3.0-rc.1 的客户端包要求 `~4.2.0`）
+- `pnpm-workspace.yaml` 的发布年龄豁免清单整体换到 `0.3.0-rc.1`
+- 漂移基线 → `dsh-v0.3.0-rc.1`（对照 npm 包内源码；无 git checkout 时用版本号）
+
+### 🧪 验证
+
+`pnpm verify` 全绿：225 项测试、`smoke`（客户端 bundle 结构 + 外部化模块）、
+CSS 隔离检查全部通过；`pnpm drift` 对照 0.3.0-rc.1 源码 31 个来源 0 漂移。
+真机验证：插件以 `file:` 源装入本机 profile，DSH 0.3.0-rc.1 下
+`include:auto-expand` 行 `fiberPhase = active`，不再出现 `incompatible-version`。
+
 ## [0.3.2] — 2026-11-12
 
 跟进 DSH `0.2.2-rc.2`。

@@ -1,7 +1,7 @@
 /**
  * 克隆自 `chat/AssistantNodeView.tsx`（51 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.1
  *
  * 修改点（一处）：
  *   - 渲染 `AutoAssistantMarkdown` 而非官方 `AssistantMarkdown`。
@@ -19,9 +19,9 @@
  * 无法从外部替换其中一层（见 spec/DESIGN.md 4.4）。
  */
 import { memo, useCallback, useMemo } from 'react'
-import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
-  ChatFileMentions, ChatNodeViewProps, ContextMenuHook, PresentationInjected, TurnTailOwnerProps,
+  ChatFileMentions, ChatNodeViewProps, ContextMenuHook, TurnTailOwnerProps,
 } from '../contract/slots.ts'
 import { AutoAssistantMarkdown } from './AutoAssistantMarkdown.tsx'
 
@@ -31,7 +31,7 @@ import { AutoAssistantMarkdown } from './AutoAssistantMarkdown.tsx'
  * 上游 rc.1 起 `fileMentions` 多了一个 `getFileTriggerProps` 参数（右键菜单
  * 手势绑定），而 `resolveFilePath` 负责把记录里的路径解析成 Host 路径。
  */
-export interface AutoAssistantNodeInjected extends PresentationInjected {
+export interface AutoAssistantNodeInjected {
   /** 按当前 Session 目录解析路径。 */
   resolveFilePath: (path: string) => string
   /** 解析收尾 Turn 的文件提及，附带普通文件手势回调。 */

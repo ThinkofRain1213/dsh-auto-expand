@@ -42,8 +42,8 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconInfoOutlineRegular, Menu, SettingsValueField, Switch,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // 引入 `plugins.bundle.config` 的 SlotMap 声明（type-only，无运行时依赖）。
 import type {} from './contract/slot-declarations.ts'
 import {

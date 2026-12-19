@@ -25,6 +25,7 @@ import type { ChatNode } from '../contract/chat-nodes.ts'
 import type { ChatNodeStore } from '../contract/snapshot.ts'
 import { hasAssistantReplyContent, isAtOrOutside, turnProcessAlwaysOpen, turnProcessOpen } from '../contract/chat-contract.ts'
 import { DisclosureResetContext } from '../disclosure-reset-context.ts'
+import { TurnAutoOpenContext } from '../turn-auto-open-context.ts'
 import { hiddenOrCollapsing, stepRunsGrouped } from './flow-utils.ts'
 import css from './chat-flow.module.css'
 
@@ -198,6 +199,7 @@ export const AutoNodeSeat = memo(function AutoNodeSeat({
         这个 subtree 里。
       */}
       <DisclosureResetContext.Provider value={disclosureReset}>
+        <TurnAutoOpenContext.Provider value={turnOpen}>
         {renderSlot('conversation.chat.node', routedOwner, {
           entryKey: routedNode.kind,
           hookContext,
@@ -209,6 +211,7 @@ export const AutoNodeSeat = memo(function AutoNodeSeat({
             />
           ),
         })}
+        </TurnAutoOpenContext.Provider>
       </DisclosureResetContext.Provider>
     </div>
   )

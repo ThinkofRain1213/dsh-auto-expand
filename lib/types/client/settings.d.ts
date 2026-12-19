@@ -16,12 +16,17 @@ export declare const TOOL_AUTO_EXPAND_FIELD = "toolAutoExpand";
 export declare const REASONING_COLLAPSE_TIMING_FIELD = "reasoningCollapseTiming";
 export declare const TOOL_COLLAPSE_TIMING_FIELD = "toolCollapseTiming";
 export declare const INSPECT_BUTTON_HIDE_SCOPE_FIELD = "inspectButtonHideScope";
+export declare const COMMAND_AUTO_EXPAND_FIELD = "commandAutoExpand";
+export declare const COMMAND_COLLAPSE_TIMING_FIELD = "commandCollapseTiming";
+export declare const CONTEXT_AUTO_EXPAND_FIELD = "contextAutoExpand";
+export declare const CONTEXT_COLLAPSE_TIMING_FIELD = "contextCollapseTiming";
+export declare const TURN_NOTICE_AUTO_EXPAND_FIELD = "turnNoticeAutoExpand";
 export declare const GROUP_HEIGHT_MODE_FIELD = "groupHeightMode";
 export declare const GROUP_HEIGHT_UNLIMITED_FIELD = "groupHeightUnlimited";
 export declare const GROUP_HEIGHT_PERCENT_FIELD = "groupHeightPercent";
 /** 旧版应用范围布尔，仅作旧配置迁移来源。 */
 export declare const GROUP_HEIGHT_HISTORY_FIELD = "groupHeightHistory";
-/** 默认设置：三个开关全开；两个行级时机为「下一条操作出现时」；高度关闭；查看按钮全隐藏。 */
+/** 默认设置：思考/工具/命令/当前轮提示开启，上下文与提示关闭；行级时机均为「下一条操作出现时」；高度关闭；查看按钮全隐藏。 */
 export declare const DEFAULT_SETTINGS: AutoExpandSettings;
 /** 本插件设置的可观察快照。 */
 export interface AutoExpandSettings {
@@ -40,6 +45,16 @@ export interface AutoExpandSettings {
     readonly toolCollapseTiming: CollapseTiming;
     /** 工具行「查看」按钮的隐藏范围。 */
     readonly inspectButtonHideScope: InspectButtonHideScope;
+    /** 命令结果是否自动展开（组内行，受操作组总开关门控）。 */
+    readonly commandAutoExpand: boolean;
+    /** 命令结果的收起时机（与思考/工具同一取值集合）。 */
+    readonly commandCollapseTiming: CollapseTiming;
+    /** 上下文与系统提示词是否自动展开（组内行，受操作组总开关门控；默认关闭）。 */
+    readonly contextAutoExpand: boolean;
+    /** 上下文与提示词的收起时机（与思考/工具同一取值集合）。 */
+    readonly contextCollapseTiming: CollapseTiming;
+    /** 当前活跃轮的唤醒与模型重试提示是否自动展开（历史轮保持折叠）。 */
+    readonly turnNoticeAutoExpand: boolean;
     /** 自定义高度的应用范围。 */
     readonly groupHeightMode: GroupHeightMode;
     /** 操作组是否**不限制**高度。 */

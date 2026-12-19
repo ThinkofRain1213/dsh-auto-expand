@@ -44,11 +44,20 @@ export const TOOL_AUTO_EXPAND_FIELD = 'toolAutoExpand'
 export const REASONING_COLLAPSE_TIMING_FIELD = 'reasoningCollapseTiming'
 export const TOOL_COLLAPSE_TIMING_FIELD = 'toolCollapseTiming'
 export const INSPECT_BUTTON_HIDE_SCOPE_FIELD = 'inspectButtonHideScope'
+export const COMMAND_AUTO_EXPAND_FIELD = 'commandAutoExpand'
+export const COMMAND_COLLAPSE_TIMING_FIELD = 'commandCollapseTiming'
+export const CONTEXT_AUTO_EXPAND_FIELD = 'contextAutoExpand'
+export const CONTEXT_COLLAPSE_TIMING_FIELD = 'contextCollapseTiming'
+export const TURN_NOTICE_AUTO_EXPAND_FIELD = 'turnNoticeAutoExpand'
 
-/** 三个开关的默认值：默认全开（插件的核心价值）。 */
+/** 现有三类开关的默认值：默认全开（插件的核心价值）。 */
 export const DEFAULT_GROUP_AUTO_EXPAND = true
 export const DEFAULT_REASONING_AUTO_EXPAND = true
 export const DEFAULT_TOOL_AUTO_EXPAND = true
+/** 命令结果与当前轮提示默认展开；上下文与提示词默认收起，避免大段注入刷屏。 */
+export const DEFAULT_COMMAND_AUTO_EXPAND = true
+export const DEFAULT_CONTEXT_AUTO_EXPAND = false
+export const DEFAULT_TURN_NOTICE_AUTO_EXPAND = true
 
 /**
  * 三维收起的默认值：`group + always + collapse`。
@@ -84,6 +93,10 @@ export type ReasoningCollapseTiming = CollapseTiming
 /** 工具的收起时机（与思考同一取值集合）。 */
 export type ToolCollapseTiming = CollapseTiming
 
+/** 命令结果与上下文行的收起时机（与思考/工具共用四档）。 */
+export type CommandCollapseTiming = CollapseTiming
+export type ContextCollapseTiming = CollapseTiming
+
 /**
  * 默认时机：思考与工具**都默认「下一条操作出现时」**（`'next-call'`，
  * 2026-11-21 按用户当前配置指定）。
@@ -96,6 +109,8 @@ export type ToolCollapseTiming = CollapseTiming
  */
 export const DEFAULT_REASONING_COLLAPSE_TIMING: ReasoningCollapseTiming = 'next-call'
 export const DEFAULT_TOOL_COLLAPSE_TIMING: ToolCollapseTiming = 'next-call'
+export const DEFAULT_COMMAND_COLLAPSE_TIMING: CommandCollapseTiming = 'next-call'
+export const DEFAULT_CONTEXT_COLLAPSE_TIMING: ContextCollapseTiming = 'next-call'
 
 /**
  * 「查看」按钮的隐藏范围取值，**顺序 = 下拉展示顺序 = 从松到紧**。
@@ -147,6 +162,16 @@ export interface AutoExpandSettings {
   toolCollapseTiming: ToolCollapseTiming
   /** 工具行「查看」按钮的隐藏范围。 */
   inspectButtonHideScope: InspectButtonHideScope
+  /** 操作组内命令结果行是否自动展开。 */
+  commandAutoExpand: boolean
+  /** 命令结果行的收起时机（与思考/工具同一取值集合）。 */
+  commandCollapseTiming: CommandCollapseTiming
+  /** 操作组内上下文注入、系统提示词等行是否自动展开（默认关闭）。 */
+  contextAutoExpand: boolean
+  /** 上下文与提示行的收起时机（与思考/工具同一取值集合）。 */
+  contextCollapseTiming: ContextCollapseTiming
+  /** 当前活跃轮的唤醒与模型重试提示是否自动展开（无时机下拉）。 */
+  turnNoticeAutoExpand: boolean
   /** 自定义高度的应用范围；旧存档缺少此字段。 */
   groupHeightMode: GroupHeightMode | undefined
   /** 操作组是否**不限制**高度。 */
@@ -168,6 +193,11 @@ export interface Config {
   reasoningCollapseTiming: Volatile<ReasoningCollapseTiming>
   toolCollapseTiming: Volatile<ToolCollapseTiming>
   inspectButtonHideScope: Volatile<InspectButtonHideScope>
+  commandAutoExpand: Volatile<boolean>
+  commandCollapseTiming: Volatile<CommandCollapseTiming>
+  contextAutoExpand: Volatile<boolean>
+  contextCollapseTiming: Volatile<ContextCollapseTiming>
+  turnNoticeAutoExpand: Volatile<boolean>
   groupHeightMode: Volatile<GroupHeightMode | undefined>
   groupHeightUnlimited: Volatile<boolean>
   groupHeightPercent: Volatile<number>
@@ -201,6 +231,13 @@ export const Config = z.object({
     .default(DEFAULT_TOOL_COLLAPSE_TIMING).volatile(),
   [INSPECT_BUTTON_HIDE_SCOPE_FIELD]: z.union([...INSPECT_BUTTON_HIDE_SCOPES])
     .default(DEFAULT_INSPECT_BUTTON_HIDE_SCOPE).volatile(),
+  [COMMAND_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_COMMAND_AUTO_EXPAND).volatile(),
+  [COMMAND_COLLAPSE_TIMING_FIELD]: z.union([...COLLAPSE_TIMINGS])
+    .default(DEFAULT_COMMAND_COLLAPSE_TIMING).volatile(),
+  [CONTEXT_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_CONTEXT_AUTO_EXPAND).volatile(),
+  [CONTEXT_COLLAPSE_TIMING_FIELD]: z.union([...COLLAPSE_TIMINGS])
+    .default(DEFAULT_CONTEXT_COLLAPSE_TIMING).volatile(),
+  [TURN_NOTICE_AUTO_EXPAND_FIELD]: z.boolean().default(DEFAULT_TURN_NOTICE_AUTO_EXPAND).volatile(),
   // 不得加 `.default()`：缺省 `undefined` 是旧 `groupHeightHistory` 迁移的判别条件。
   [GROUP_HEIGHT_MODE_FIELD]: z.union([...GROUP_HEIGHT_MODES]).volatile(),
   [GROUP_HEIGHT_UNLIMITED_FIELD]: z.boolean().default(false).volatile(),

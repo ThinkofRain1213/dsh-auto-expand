@@ -4,6 +4,33 @@
 （兼容范围只由 `package.json` 的 `engines.dsh` 表达）。历史版本号与 DSH 版本
 形式上相似只是巧合，二者没有对齐关系。详见 README 的「版本策略」。
 
+## [0.5.0] — 2026-12-19
+
+### ✨ 自动展开覆盖补齐
+
+- 工具视图 `skill`（加载技能）、`present`（交付文件）、`cordis_define`（注册 Cordis 插件）
+  改为受控克隆：保留官方展示、阶段门控、Inspect 与 Cordis 页签，仅把内部
+  `useState(false)` 换成工具行注入的 `useDisclosure`，继续服从现有「工具」开关与收起时机。
+- 新增「命令结果」组：覆盖普通命令多行输出、`/team` 结果（`commandview:team`）、
+  `manual-compaction` / `compaction` 的多行错误与进度状态行；默认开启，四时机可选，
+  结构化压缩摘要仍委托官方 `CompactionItem` 侧栏导航。
+- 新增「上下文与提示」组：覆盖 `context`（上下文注入/跨会话召回/工具清单）与
+  `system-prompt`（系统提示词及更新）；默认**关闭**，开启后按四时机自动收起。
+- 新增「当前轮提示」组：覆盖 `turn-trigger`（自动化/团队/子代理等唤醒归因）与
+  `model-retry`（重试倒计时与失败原因）；只有一个自动展开开关，无时机下拉；
+  仅当前活跃轮自动展开，历史轮保持官方折叠。
+- 新增行复用手动 override、组级/Turn reset、手动展开行登记与 `autoOpenFor` 四时机；
+  组内行读取节点坐标与 `GroupOpenContext`，组外当前轮行走 `TurnAutoOpenContext`。
+- `workflow-run` 保留官方的 running/abnormal 自动展开、clean 收起行为；正文内二级折叠、
+  `turnTail` 文本/列表截断、外层整轮折叠与输入区/侧栏控件未纳入。
+
+### 🧪 验证
+
+- 新增 9 个披露组件及对应测试并接入安装器；额外目标监听 `tool.call.toolview` /
+  `conversation.chat.commandview` 等子槽的 `slots/changed` 重试与销毁恢复。
+- 上游克隆清单扩充为 64 个本地文件 / 80 条来源 / 68 个去重上游文件 / 12 个包；
+  `spec/upstream.json` 已重建，`check-drift` 80/80 来源通过。
+
 ## [0.4.0] — 2026-12-19
 
 跟进 DSH `0.3.0-rc.4`（tag `dsh-v0.3.0-rc.4`，commit `22a53e17f6`）。本次切换到

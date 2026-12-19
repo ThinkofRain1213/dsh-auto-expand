@@ -21,6 +21,16 @@ export declare const zh: {
     readonly reasoningDesc: "思考内容默认展开；按下方时机自动折叠。";
     readonly toolTitle: "自动展开工具结果";
     readonly toolDesc: "工具调用的结果默认展开；按下方时机自动折叠。";
+    readonly commandTitle: "自动展开命令结果";
+    readonly commandDesc: "操作组内的多行命令结果、/team 与压缩进度错误默认展开；按下方时机自动折叠。";
+    readonly commandTimingTitle: "命令结果收起时机";
+    readonly commandTimingDesc: "这条命令结果什么时候收起。";
+    readonly contextTitle: "自动展开上下文与提示";
+    readonly contextDesc: "开启后，上下文注入、系统提示词及其更新默认展开；按下方时机自动折叠。";
+    readonly contextTimingTitle: "上下文与提示收起时机";
+    readonly contextTimingDesc: "这些上下文与提示行什么时候收起。";
+    readonly turnNoticeTitle: "自动展开当前轮提示";
+    readonly turnNoticeDesc: "当前活跃轮的唤醒提示与模型重试状态默认展开；历史轮保持折叠，没有单独的收起时机。";
     readonly reasoningTimingTitle: "思考收起时机";
     readonly reasoningTimingDesc: "这条思考什么时候收起。";
     readonly toolTimingTitle: "工具收起时机";
@@ -40,6 +50,8 @@ export declare const zh: {
     readonly gatedByWorkGroup: "由「自动展开操作组」控制，现已关闭";
     readonly gatedByReasoning: "由「自动展开思考过程」控制，现已关闭";
     readonly gatedByTool: "由「自动展开工具结果」控制，现已关闭";
+    readonly gatedByCommand: "由「自动展开命令结果」控制，现已关闭";
+    readonly gatedByContext: "由「自动展开上下文与提示」控制，现已关闭";
     readonly gatedByNeverTiming: "收起时机为「不自动收起」，没有收起事件，收起条件与手动行处理两项都无意义";
     readonly gatedByNoManualRows: "收起条件为「仅在没有手动展开行时」，真正收起时必无手动行，此项无意义";
     readonly heightUnlimitedTitle: "不限制高度";
@@ -64,6 +76,9 @@ export declare const zh: {
     readonly groupWorkGroup: "操作组";
     readonly groupReasoning: "思考";
     readonly groupTool: "工具";
+    readonly groupCommand: "命令结果";
+    readonly groupContext: "上下文与提示";
+    readonly groupTurnNotice: "当前轮提示";
     readonly groupHeight: "高度";
 };
 /** 英文文案。 */
@@ -87,6 +102,16 @@ export declare const en: {
     readonly reasoningDesc: "Show reasoning by default; fold it at the timing below.";
     readonly toolTitle: "Auto-expand tool results";
     readonly toolDesc: "Show tool results by default; fold them at the timing below.";
+    readonly commandTitle: "Auto-expand command results";
+    readonly commandDesc: "Multiline command output, /team results, and compaction errors inside a process group expand by default; they fold at the timing below.";
+    readonly commandTimingTitle: "Command result collapse timing";
+    readonly commandTimingDesc: "When this command result row folds.";
+    readonly contextTitle: "Auto-expand context & prompts";
+    readonly contextDesc: "When enabled, context injections, system prompts, and prompt updates expand by default; they fold at the timing below.";
+    readonly contextTimingTitle: "Context & prompt collapse timing";
+    readonly contextTimingDesc: "When these context and prompt rows fold.";
+    readonly turnNoticeTitle: "Auto-expand current-turn notices";
+    readonly turnNoticeDesc: "Wake-up notices and model retries in the active turn expand by default; older turns stay folded, with no separate collapse timing.";
     readonly reasoningTimingTitle: "Reasoning collapse timing";
     readonly reasoningTimingDesc: "When this reasoning row folds.";
     readonly toolTimingTitle: "Tool collapse timing";
@@ -106,6 +131,8 @@ export declare const en: {
     readonly gatedByWorkGroup: "Controlled by \"Auto-expand process groups\"; currently off";
     readonly gatedByReasoning: "Controlled by \"Auto-expand reasoning\"; currently off";
     readonly gatedByTool: "Controlled by \"Auto-expand tool results\"; currently off";
+    readonly gatedByCommand: "Controlled by \"Auto-expand command results\"; currently off";
+    readonly gatedByContext: "Controlled by \"Auto-expand context & prompts\"; currently off";
     readonly gatedByNeverTiming: "Collapse timing is \"Never collapse automatically\", so there is no collapse event and both the collapse condition and the manual-row handling have no effect";
     readonly gatedByNoManualRows: "Collapse condition is \"Only when no manually expanded rows\", so no manual rows exist when the group actually collapses and this setting has no effect";
     readonly heightUnlimitedTitle: "No height limit";
@@ -130,6 +157,9 @@ export declare const en: {
     readonly groupWorkGroup: "Process group";
     readonly groupReasoning: "Reasoning";
     readonly groupTool: "Tools";
+    readonly groupCommand: "Command results";
+    readonly groupContext: "Context & prompts";
+    readonly groupTurnNotice: "Current-turn notices";
     readonly groupHeight: "Height";
 };
 /** 本命名空间的文案键。 */

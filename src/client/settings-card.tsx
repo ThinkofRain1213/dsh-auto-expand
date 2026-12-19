@@ -67,8 +67,11 @@ import {
   GROUP_HEIGHT_MODE_FIELD,
   GROUP_HEIGHT_UNLIMITED_FIELD, GROUP_HEIGHT_PERCENT_FIELD,
   INSPECT_BUTTON_HIDE_SCOPE_FIELD,
+  COMMAND_AUTO_EXPAND_FIELD, COMMAND_COLLAPSE_TIMING_FIELD,
+  CONTEXT_AUTO_EXPAND_FIELD, CONTEXT_COLLAPSE_TIMING_FIELD,
   REASONING_AUTO_EXPAND_FIELD, REASONING_COLLAPSE_TIMING_FIELD,
   TOOL_AUTO_EXPAND_FIELD, TOOL_COLLAPSE_TIMING_FIELD,
+  TURN_NOTICE_AUTO_EXPAND_FIELD,
   setAutoExpandSetting, useAutoExpandSettings, type AutoExpandSettings,
 } from './settings.ts'
 import {
@@ -751,6 +754,73 @@ export function SettingsCard({ t }: SettingsCardProps) {
           value={settings.inspectButtonHideScope}
           options={scopeOptions}
           onChange={next => { void applySetting(INSPECT_BUTTON_HIDE_SCOPE_FIELD, next) }}
+        />
+      </Section>
+
+      <Section
+        id={`${sectionId}-command`}
+        title={t('groupCommand' as SettingsKey)}
+        divider
+        gated={state.command.locked}
+      >
+        <SwitchRow
+          title={t('commandTitle' as SettingsKey)}
+          description={state.command.gatedText ? gatedByWorkGroup : t('commandDesc' as SettingsKey)}
+          checked={state.command.checked}
+          onChange={next => { void applySetting(COMMAND_AUTO_EXPAND_FIELD, next) }}
+          {...state.command.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
+        />
+        <SelectRow
+          title={t('commandTimingTitle' as SettingsKey)}
+          description={state.commandTiming.gate === 'none'
+            ? t('commandTimingDesc' as SettingsKey)
+            : timingText(state.commandTiming.gate, 'gatedByCommand')}
+          value={settings.commandCollapseTiming}
+          options={timingOptions}
+          onChange={next => { void applySetting(COMMAND_COLLAPSE_TIMING_FIELD, next) }}
+          {...state.commandTiming.locked
+            ? { locked: { hint: timingText(state.commandTiming.gate, 'gatedByCommand') } }
+            : {}}
+        />
+      </Section>
+
+      <Section
+        id={`${sectionId}-context`}
+        title={t('groupContext' as SettingsKey)}
+        divider
+        gated={state.context.locked}
+      >
+        <SwitchRow
+          title={t('contextTitle' as SettingsKey)}
+          description={state.context.gatedText ? gatedByWorkGroup : t('contextDesc' as SettingsKey)}
+          checked={state.context.checked}
+          onChange={next => { void applySetting(CONTEXT_AUTO_EXPAND_FIELD, next) }}
+          {...state.context.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
+        />
+        <SelectRow
+          title={t('contextTimingTitle' as SettingsKey)}
+          description={state.contextTiming.gate === 'none'
+            ? t('contextTimingDesc' as SettingsKey)
+            : timingText(state.contextTiming.gate, 'gatedByContext')}
+          value={settings.contextCollapseTiming}
+          options={timingOptions}
+          onChange={next => { void applySetting(CONTEXT_COLLAPSE_TIMING_FIELD, next) }}
+          {...state.contextTiming.locked
+            ? { locked: { hint: timingText(state.contextTiming.gate, 'gatedByContext') } }
+            : {}}
+        />
+      </Section>
+
+      <Section
+        id={`${sectionId}-turn-notice`}
+        title={t('groupTurnNotice' as SettingsKey)}
+        divider
+      >
+        <SwitchRow
+          title={t('turnNoticeTitle' as SettingsKey)}
+          description={t('turnNoticeDesc' as SettingsKey)}
+          checked={state.turnNotice.checked}
+          onChange={next => { void applySetting(TURN_NOTICE_AUTO_EXPAND_FIELD, next) }}
         />
       </Section>
 

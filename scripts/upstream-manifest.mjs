@@ -73,6 +73,23 @@ export const PACKAGES = {
     version: '0.3.0-rc.4',
     sourceRoot: 'packages/client/locale/src/client',
   },
+  // ── 行级披露补齐新增的克隆来源 ─────────────────────────────────────
+  '@deepseek-ai/dsh-client-ui-skill': {
+    version: '0.3.0-rc.4',
+    sourceRoot: 'packages/client/ui-skill/src/client',
+  },
+  '@deepseek-ai/dsh-client-ui-deliverables': {
+    version: '0.3.0-rc.4',
+    sourceRoot: 'packages/client/ui-deliverables/src/client',
+  },
+  '@deepseek-ai/dsh-client-ui-agent-team': {
+    version: '0.3.0-rc.4',
+    sourceRoot: 'packages/client/ui-agent-team/src/client',
+  },
+  '@deepseek-ai/dsh-client-ui-cordis': {
+    version: '0.3.0-rc.4',
+    sourceRoot: 'packages/extensions/ui-cordis/src/client',
+  },
 }
 
 /** 记录的上游 commit（= 克隆时对照的 checkout HEAD）。 */
@@ -306,6 +323,167 @@ export const ENTRIES = [
     sources: ['ui-primitives:settings-form/fields.module.css'],
     kind: 'partial',
   },
+  // ── 行级披露补齐：上下文与当前轮提示 ─────────────────────────────────
+  {
+    local: 'src/client/rows/ContextBody.tsx',
+    sources: ['ui-chat:chat/ContextBody.tsx'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/rows/ContextBody.module.css',
+    sources: ['ui-chat:chat/ContextBody.module.css'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/rows/ContextInjectionRow.tsx',
+    sources: ['ui-chat:chat/ContextInjectionRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/rows/ContextInjectionRow.module.css',
+    sources: ['ui-chat:chat/ContextInjectionRow.module.css'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/rows/AutoContextNodeView.tsx',
+    sources: ['ui-chat:chat/MessageItem.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/rows/AutoSystemPromptNodeView.tsx',
+    sources: ['ui-chat:chat/SystemPromptRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/rows/AutoTurnTriggerNodeView.tsx',
+    sources: ['ui-chat:chat/TurnTriggerNodeView.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/rows/TurnTriggerNodeView.module.css',
+    sources: ['ui-chat:chat/TurnTriggerNodeView.module.css'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/rows/turn-trigger.ts',
+    sources: ['ui-chat:chat/turn-trigger.ts'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/rows/AutoRetryNodeView.tsx',
+    sources: ['ui-chat:chat/MessageItem.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/rows/AutoRetryNodeView.module.css',
+    sources: ['ui-chat:chat/MessageItem.module.css'],
+    kind: 'partial',
+  },
+  // ── 行级披露补齐：命令结果与压缩行 ───────────────────────────────────
+  {
+    local: 'src/client/command/AutoCommandStatusRow.tsx',
+    sources: ['ui-chat:chat/CommandStatusRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/command/AutoCommandStatusRow.module.css',
+    sources: ['ui-chat:chat/CommandStatusRow.module.css'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/command/AutoGenericCommandCard.tsx',
+    sources: ['ui-chat:chat/GenericCommandCard.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/command/AutoCompactionCommandCard.tsx',
+    sources: ['ui-chat:chat/CompactionCommandCard.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/command/AutoCompactionNodeViews.tsx',
+    sources: ['ui-chat:chat/CommandNodeView.tsx', 'ui-chat:chat/MessageItem.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/command/AutoCommandNodeView.tsx',
+    sources: ['ui-chat:chat/CommandNodeView.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/command/AutoCommandNodeView.module.css',
+    sources: ['ui-chat:chat/ChatView.module.css'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/command/AutoTeamCommandRow.tsx',
+    sources: ['ui-agent-team:TeamCommandRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/command/AutoTeamCommandRow.module.css',
+    sources: ['ui-agent-team:TeamCommandRow.module.css'],
+    kind: 'verbatim',
+  },
+  // ── 行级披露补齐：忽略 useDisclosure 的三个工具视图 ─────────────────
+  {
+    local: 'src/client/tool/toolviews/SkillRow.tsx',
+    sources: ['ui-skill:SkillRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/tool/toolviews/SkillRow.module.css',
+    sources: ['ui-skill:SkillRow.module.css'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/tool/toolviews/PresentRow.tsx',
+    sources: ['ui-deliverables:PresentRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/tool/toolviews/PresentRow.module.css',
+    sources: ['ui-deliverables:PresentRow.module.css'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/tool/toolviews/CordisDefineRow.tsx',
+    sources: ['ui-cordis:CordisDefineRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/tool/toolviews/CordisDefineRow.module.css',
+    sources: ['ui-cordis:CordisDefineRow.module.css'],
+    kind: 'verbatim',
+  },
+  {
+    local: 'src/client/tool/toolviews/CordisPreparingRow.tsx',
+    sources: ['ui-cordis:CordisPreparingRow.tsx'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/tool/toolviews/card-model.ts',
+    sources: ['ui-cordis:card-model.ts'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/tool/toolviews/status.ts',
+    sources: ['ui-cordis:status.ts'],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/tool/toolviews/cordis-types.ts',
+    sources: [
+      'ui-cordis:events.ts', 'ui-cordis:dynamic-port.ts', 'ui-cordis:inventory.ts',
+      'ui-cordis:slots.ts', 'ui-cordis:locales.ts',
+    ],
+    kind: 'partial',
+  },
+  {
+    local: 'src/client/tool/toolviews/types.ts',
+    sources: ['ui-tool:contract/slots.ts'],
+    kind: 'partial',
+  },
 ]
 
 /** 包名 → 短名（清单里用短名书写）。 */
@@ -317,6 +495,10 @@ export const PACKAGE_ALIASES = {
   'ui-settings': '@deepseek-ai/dsh-client-ui-settings',
   'ui-plugin-manager': '@deepseek-ai/dsh-client-ui-plugin-manager',
   'ui-primitives': '@deepseek-ai/dsh-client-ui-primitives',
+  'ui-skill': '@deepseek-ai/dsh-client-ui-skill',
+  'ui-deliverables': '@deepseek-ai/dsh-client-ui-deliverables',
+  'ui-agent-team': '@deepseek-ai/dsh-client-ui-agent-team',
+  'ui-cordis': '@deepseek-ai/dsh-client-ui-cordis',
   locale: '@deepseek-ai/dsh-client-locale',
 }
 

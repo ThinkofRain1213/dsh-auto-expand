@@ -28,6 +28,9 @@ export interface SwitchValues {
     readonly groupAutoExpand: boolean;
     readonly reasoningAutoExpand: boolean;
     readonly toolAutoExpand: boolean;
+    readonly commandAutoExpand: boolean;
+    readonly contextAutoExpand: boolean;
+    readonly turnNoticeAutoExpand: boolean;
     /** 高度值：是否**不限制**高度。 */
     readonly groupHeightUnlimited: boolean;
     /** 高度的应用范围：`off | auto-expand | all`（顺序即设置页下拉顺序）。 */
@@ -137,6 +140,14 @@ export interface SettingsCardState {
     readonly reasoningTiming: SelectRowState;
     readonly tool: SwitchRowState;
     readonly toolTiming: SelectRowState;
+    /** 命令结果组：开关与时机都随操作组总开关/自身开关门控。 */
+    readonly command: SwitchRowState;
+    readonly commandTiming: SelectRowState;
+    /** 上下文与提示词组：默认关闭，但门控规则与命令/思考/工具相同。 */
+    readonly context: SwitchRowState;
+    readonly contextTiming: SelectRowState;
+    /** 当前轮提示：组外独立行，不受操作组总开关影响，无时机下拉。 */
+    readonly turnNotice: SwitchRowState;
     /** 隐藏查看按钮（P9）。**永不锁死**，与其它行不同。 */
     readonly inspectScope: SelectRowState;
     /**

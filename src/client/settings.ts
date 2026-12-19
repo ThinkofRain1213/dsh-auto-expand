@@ -49,6 +49,11 @@ export const TOOL_AUTO_EXPAND_FIELD = 'toolAutoExpand'
 export const REASONING_COLLAPSE_TIMING_FIELD = 'reasoningCollapseTiming'
 export const TOOL_COLLAPSE_TIMING_FIELD = 'toolCollapseTiming'
 export const INSPECT_BUTTON_HIDE_SCOPE_FIELD = 'inspectButtonHideScope'
+export const COMMAND_AUTO_EXPAND_FIELD = 'commandAutoExpand'
+export const COMMAND_COLLAPSE_TIMING_FIELD = 'commandCollapseTiming'
+export const CONTEXT_AUTO_EXPAND_FIELD = 'contextAutoExpand'
+export const CONTEXT_COLLAPSE_TIMING_FIELD = 'contextCollapseTiming'
+export const TURN_NOTICE_AUTO_EXPAND_FIELD = 'turnNoticeAutoExpand'
 // 高度字段：**在这里再声明一次字面量**，而不是从 `group-height.ts` re-export。
 //
 // `contract-consistency` 的字段清单是靠正则匹配 `XXX_FIELD = '...'` 的，
@@ -60,7 +65,7 @@ export const GROUP_HEIGHT_PERCENT_FIELD = 'groupHeightPercent'
 /** 旧版应用范围布尔，仅作旧配置迁移来源。 */
 export const GROUP_HEIGHT_HISTORY_FIELD = 'groupHeightHistory'
 
-/** 默认设置：三个开关全开；两个行级时机为「下一条操作出现时」；高度关闭；查看按钮全隐藏。 */
+/** 默认设置：思考/工具/命令/当前轮提示开启，上下文与提示关闭；行级时机均为「下一条操作出现时」；高度关闭；查看按钮全隐藏。 */
 export const DEFAULT_SETTINGS: AutoExpandSettings = {
   groupAutoExpand: true,
   // 操作组 body 的默认组合：group + always + collapse（与 Host schema 同一来源）。
@@ -72,6 +77,11 @@ export const DEFAULT_SETTINGS: AutoExpandSettings = {
   reasoningCollapseTiming: 'next-call',
   toolCollapseTiming: 'next-call',
   inspectButtonHideScope: DEFAULT_INSPECT_BUTTON_HIDE_SCOPE,
+  commandAutoExpand: true,
+  commandCollapseTiming: 'next-call',
+  contextAutoExpand: false,
+  contextCollapseTiming: 'next-call',
+  turnNoticeAutoExpand: true,
   groupHeightMode: DEFAULT_GROUP_HEIGHT_MODE,
   groupHeightUnlimited: false,
   groupHeightPercent: DEFAULT_GROUP_HEIGHT_PERCENT,
@@ -94,6 +104,16 @@ export interface AutoExpandSettings {
   readonly toolCollapseTiming: CollapseTiming
   /** 工具行「查看」按钮的隐藏范围。 */
   readonly inspectButtonHideScope: InspectButtonHideScope
+  /** 命令结果是否自动展开（组内行，受操作组总开关门控）。 */
+  readonly commandAutoExpand: boolean
+  /** 命令结果的收起时机（与思考/工具同一取值集合）。 */
+  readonly commandCollapseTiming: CollapseTiming
+  /** 上下文与系统提示词是否自动展开（组内行，受操作组总开关门控；默认关闭）。 */
+  readonly contextAutoExpand: boolean
+  /** 上下文与提示词的收起时机（与思考/工具同一取值集合）。 */
+  readonly contextCollapseTiming: CollapseTiming
+  /** 当前活跃轮的唤醒与模型重试提示是否自动展开（历史轮保持折叠）。 */
+  readonly turnNoticeAutoExpand: boolean
   /** 自定义高度的应用范围。 */
   readonly groupHeightMode: GroupHeightMode
   /** 操作组是否**不限制**高度。 */
@@ -123,6 +143,11 @@ const SETTINGS_KEYS = [
   'reasoningCollapseTiming',
   'toolCollapseTiming',
   'inspectButtonHideScope',
+  'commandAutoExpand',
+  'commandCollapseTiming',
+  'contextAutoExpand',
+  'contextCollapseTiming',
+  'turnNoticeAutoExpand',
   'groupHeightMode',
   'groupHeightUnlimited',
   'groupHeightPercent',
@@ -209,6 +234,16 @@ function readSettings(form: ConfigFormLike): AutoExpandSettings {
     toolCollapseTiming: value?.toolCollapseTiming ?? DEFAULT_SETTINGS.toolCollapseTiming,
     inspectButtonHideScope:
       value?.inspectButtonHideScope ?? DEFAULT_SETTINGS.inspectButtonHideScope,
+    commandAutoExpand:
+      value?.commandAutoExpand ?? DEFAULT_SETTINGS.commandAutoExpand,
+    commandCollapseTiming:
+      value?.commandCollapseTiming ?? DEFAULT_SETTINGS.commandCollapseTiming,
+    contextAutoExpand:
+      value?.contextAutoExpand ?? DEFAULT_SETTINGS.contextAutoExpand,
+    contextCollapseTiming:
+      value?.contextCollapseTiming ?? DEFAULT_SETTINGS.contextCollapseTiming,
+    turnNoticeAutoExpand:
+      value?.turnNoticeAutoExpand ?? DEFAULT_SETTINGS.turnNoticeAutoExpand,
     // 新字段优先；显式旧 true/false 保留原选择，只有完全缺失才使用新默认 off。
     groupHeightMode: value?.groupHeightMode
       ?? (value?.groupHeightHistory === true ? 'all'

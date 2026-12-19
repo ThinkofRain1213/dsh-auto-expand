@@ -1,0 +1,4 @@
+/* 克隆自 ui-chat/src/client/chat/ChatView.module.css 的 `.callRow` 规则（只取本地使用的一条）。 */
+.callRow {
+  border-radius: var(--dsw-radius-sm);
+}

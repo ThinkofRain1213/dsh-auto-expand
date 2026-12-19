@@ -33,6 +33,24 @@ export interface WrapperComponents {
   readonly assistant: ComponentType<never>
   /** `conversation.chat.node:tool-call` 的包装器工厂。 */
   readonly tool: (inner: ComponentType<never>) => ComponentType<never>
+  /**
+   * 新增行的额外包裹目标（`tool.call.toolview` 的本地 state 视图、
+   * `conversation.chat.node` 的 context/system-prompt 等、命令子槽）。
+   * 缺省时空数组，保持既有三目标调用方兼容。
+   */
+  readonly extra?: readonly ExtraWrapperTarget[]
+}
+
+/** 一条额外包裹目标。 */
+export interface ExtraWrapperTarget {
+  /** 本目标在安装器内的唯一 id（避免与 flow/assistant/tool 重名）。 */
+  readonly id: string
+  /** 目标槽位。 */
+  readonly slot: string
+  /** keyed 槽的 key；single 槽不需要。 */
+  readonly key?: string
+  /** 包装器工厂；忽略 inner 的直接替换组件也写 `() => component`。 */
+  readonly make: (inner: ComponentType<never>) => ComponentType<never>
 }
 
 /** 包裹目标：flow（single slot，无 key）。 */
@@ -148,12 +166,22 @@ export function installWrappers(
       toolReportDone = true
       console.info(`${tag} tool-call 包裹已生效（Step 0 诊断：未出现此行即表示包裹被静默降级）`)
     }
+    for (const target of components.extra ?? []) {
+      attempt(target.id, { slot: target.slot, ...target.key === undefined ? {} : { key: target.key } }, target.make)
+    }
   }
 
   sync()
-  // `tool-call` 与 `assistant-step` 同属 `conversation.chat.node`，此条件已覆盖两者。
+  // `tool-call` 与 `assistant-step` 同属 `conversation.chat.node`；额外目标可能
+  // 位于 `tool.call.toolview`、`conversation.chat.commandview` 等子槽，必须一并
+  // 监听它们的 slots/changed，否则晚注册/重建的官方 entry 永远补不上包裹。
+  const retrySlots = new Set([
+    FLOW_TARGET.slot,
+    ASSISTANT_TARGET.slot,
+    ...(components.extra ?? []).map(target => target.slot),
+  ])
   const off = ctx.on('slots/changed', (key: string) => {
-    if (key === FLOW_TARGET.slot || key === ASSISTANT_TARGET.slot) sync()
+    if (retrySlots.has(key)) sync()
   })
 
   return () => {

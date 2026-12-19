@@ -181,17 +181,17 @@ after(() => {
 
 // ── record-upstream：受控记录 ─────────────────────────────────────────
 
-test('受控 record 写入 33 个文件 / 44 个来源 / 8 个包', () => {
+test('受控 record 写入 64 个文件 / 80 个来源 / 12 个包', () => {
   const checkout = copyCheckout()
   const project = createProject()
   const result = runScript(project, 'record-upstream.mjs', ['--upstream', checkout])
   assert.equal(result.code, 0, result.stderr)
 
   const written = readRecordFile(project)
-  assert.equal(written.files.length, 33, 'Task 1 清单应为 33 个本地文件')
+  assert.equal(written.files.length, 64, '行级披露补齐后清单应为 64 个本地文件')
   const sourceCount = written.files.reduce((sum, file) => sum + file.sources.length, 0)
-  assert.equal(sourceCount, 44, 'Task 1 清单应为 44 条来源')
-  assert.equal(Object.keys(written.packages).length, 8, '应记录 8 个上游包')
+  assert.equal(sourceCount, 80, '行级披露补齐后清单应为 80 条来源')
+  assert.equal(Object.keys(written.packages).length, 12, '应记录 12 个上游包')
   assert.equal(written.commit, git(['rev-parse', 'HEAD'], checkout).slice(0, 10),
     '记录的 commit 必须是 checkout 的真实 HEAD')
   for (const [name, info] of Object.entries(PACKAGES)) {
@@ -379,5 +379,5 @@ test('clean 且 peer 覆盖 live 版本时 exit 0', () => {
 
   const result = runScript(project, 'check-drift.mjs', ['--upstream', checkout])
   assert.equal(result.code, 0, result.stderr)
-  assert.match(result.stdout, /✅ 无漂移：44 个上游来源全部与记录一致。/)
+  assert.match(result.stdout, /✅ 无漂移：80 个上游来源全部与记录一致。/)
 })

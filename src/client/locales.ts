@@ -67,6 +67,16 @@ export const zh = {
   reasoningDesc: '思考内容默认展开；按下方时机自动折叠。',
   toolTitle: '自动展开工具结果',
   toolDesc: '工具调用的结果默认展开；按下方时机自动折叠。',
+  commandTitle: '自动展开命令结果',
+  commandDesc: '操作组内的多行命令结果、/team 与压缩进度错误默认展开；按下方时机自动折叠。',
+  commandTimingTitle: '命令结果收起时机',
+  commandTimingDesc: '这条命令结果什么时候收起。',
+  contextTitle: '自动展开上下文与提示',
+  contextDesc: '开启后，上下文注入、系统提示词及其更新默认展开；按下方时机自动折叠。',
+  contextTimingTitle: '上下文与提示收起时机',
+  contextTimingDesc: '这些上下文与提示行什么时候收起。',
+  turnNoticeTitle: '自动展开当前轮提示',
+  turnNoticeDesc: '当前活跃轮的唤醒提示与模型重试状态默认展开；历史轮保持折叠，没有单独的收起时机。',
   // 思考/工具开关关闭时替换对应描述的文案。它点名**控制者**，这样灰掉的
   // 开关不会读作坏掉的开关（DPG 同款做法，见 spec/SETTINGS-SPEC.md 第 7.3 节）。
   //
@@ -106,6 +116,8 @@ export const zh = {
   gatedByWorkGroup: '由「自动展开操作组」控制，现已关闭',
   gatedByReasoning: '由「自动展开思考过程」控制，现已关闭',
   gatedByTool: '由「自动展开工具结果」控制，现已关闭',
+  gatedByCommand: '由「自动展开命令结果」控制，现已关闭',
+  gatedByContext: '由「自动展开上下文与提示」控制，现已关闭',
   // 组级三维的两种上层锁定原因：必须说清「为什么这一项没有意义」，
   // 否则灰掉的下拉只会被读成坏掉的控件（设计文档 §7.2）。
   //
@@ -145,6 +157,9 @@ export const zh = {
   groupWorkGroup: '操作组',
   groupReasoning: '思考',
   groupTool: '工具',
+  groupCommand: '命令结果',
+  groupContext: '上下文与提示',
+  groupTurnNotice: '当前轮提示',
   groupHeight: '高度',
 } as const
 
@@ -170,6 +185,16 @@ export const en = {
   reasoningDesc: 'Show reasoning by default; fold it at the timing below.',
   toolTitle: 'Auto-expand tool results',
   toolDesc: 'Show tool results by default; fold them at the timing below.',
+  commandTitle: 'Auto-expand command results',
+  commandDesc: 'Multiline command output, /team results, and compaction errors inside a process group expand by default; they fold at the timing below.',
+  commandTimingTitle: 'Command result collapse timing',
+  commandTimingDesc: 'When this command result row folds.',
+  contextTitle: 'Auto-expand context & prompts',
+  contextDesc: 'When enabled, context injections, system prompts, and prompt updates expand by default; they fold at the timing below.',
+  contextTimingTitle: 'Context & prompt collapse timing',
+  contextTimingDesc: 'When these context and prompt rows fold.',
+  turnNoticeTitle: 'Auto-expand current-turn notices',
+  turnNoticeDesc: 'Wake-up notices and model retries in the active turn expand by default; older turns stay folded, with no separate collapse timing.',
   reasoningTimingTitle: 'Reasoning collapse timing',
   reasoningTimingDesc: 'When this reasoning row folds.',
   toolTimingTitle: 'Tool collapse timing',
@@ -189,6 +214,8 @@ export const en = {
   gatedByWorkGroup: 'Controlled by "Auto-expand process groups"; currently off',
   gatedByReasoning: 'Controlled by "Auto-expand reasoning"; currently off',
   gatedByTool: 'Controlled by "Auto-expand tool results"; currently off',
+  gatedByCommand: 'Controlled by "Auto-expand command results"; currently off',
+  gatedByContext: 'Controlled by "Auto-expand context & prompts"; currently off',
   gatedByNeverTiming: 'Collapse timing is "Never collapse automatically", so there is no collapse event and both the collapse condition and the manual-row handling have no effect',
   gatedByNoManualRows: 'Collapse condition is "Only when no manually expanded rows", so no manual rows exist when the group actually collapses and this setting has no effect',
   heightUnlimitedTitle: 'No height limit',
@@ -214,6 +241,9 @@ export const en = {
   groupWorkGroup: 'Process group',
   groupReasoning: 'Reasoning',
   groupTool: 'Tools',
+  groupCommand: 'Command results',
+  groupContext: 'Context & prompts',
+  groupTurnNotice: 'Current-turn notices',
   groupHeight: 'Height',
 } as const satisfies Record<SettingsKey, string>
 

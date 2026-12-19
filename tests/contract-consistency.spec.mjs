@@ -153,7 +153,7 @@ test('Host schema 字段名 === Client 字段名', () => {
     '两边的字段名必须逐字一致：client 按字段名写 Host 设置文档，写错时写入会被静默忽略')
 })
 
-test('设置卡片的每个写入口都用字段常量，十二个写入口按行序钉住', () => {
+test('设置卡片的每个写入口都用字段常量，十七个写入口按行序钉住', () => {
   // 真正决定「写到 Host 哪个键」的是写入口的实参，而不是常量声明处。
   // 只守住声明处时，写入口写错一个字仍然静默失败：
   // 设置页能拨、Host 收到一个不认识的键、值不生效、控制台无报错。
@@ -181,10 +181,15 @@ test('设置卡片的每个写入口都用字段常量，十二个写入口按�
     'TOOL_AUTO_EXPAND_FIELD',
     'TOOL_COLLAPSE_TIMING_FIELD',
     'INSPECT_BUTTON_HIDE_SCOPE_FIELD',
+    'COMMAND_AUTO_EXPAND_FIELD',
+    'COMMAND_COLLAPSE_TIMING_FIELD',
+    'CONTEXT_AUTO_EXPAND_FIELD',
+    'CONTEXT_COLLAPSE_TIMING_FIELD',
+    'TURN_NOTICE_AUTO_EXPAND_FIELD',
     'GROUP_HEIGHT_MODE_FIELD',
     'GROUP_HEIGHT_PERCENT_FIELD',
     'GROUP_HEIGHT_UNLIMITED_FIELD',
-  ], '十二个写入口必须按行序逐字一致；新增/删除/换序都必须同步本契约')
+  ], '十七个写入口必须按行序逐字一致；新增/删除/换序都必须同步本契约')
   assert.match(card, /setAutoExpandSetting\(\s*field\s*,\s*value\s*\)/,
     'applySetting 必须把字段名原样转给 setAutoExpandSetting')
 })
@@ -221,6 +226,54 @@ test('两端都默认开启（默认值必须一致）', () => {
   assert.equal(clientGroup, hostGroup, 'group 开关的默认值不一致')
   assert.equal(clientReasoning, hostReasoning, '思考开关的默认值不一致')
   assert.equal(clientTool, hostTool, '工具开关的默认值不一致')
+})
+
+test('新增行设置：字段名两端一致，默认值按用户批准方案，Host schema 带默认并 volatile', () => {
+  for (const [name, field] of [
+    ['COMMAND_AUTO_EXPAND_FIELD', 'commandAutoExpand'],
+    ['COMMAND_COLLAPSE_TIMING_FIELD', 'commandCollapseTiming'],
+    ['CONTEXT_AUTO_EXPAND_FIELD', 'contextAutoExpand'],
+    ['CONTEXT_COLLAPSE_TIMING_FIELD', 'contextCollapseTiming'],
+    ['TURN_NOTICE_AUTO_EXPAND_FIELD', 'turnNoticeAutoExpand'],
+  ]) {
+    assert.equal(capture(hostSource, new RegExp(`${name}\\s*=\\s*'([^']+)'`), `Host ${name}`), field)
+    assert.equal(capture(clientSettings, new RegExp(`${name}\\s*=\\s*'([^']+)'`), `Client ${name}`), field)
+  }
+  // 默认值：命令结果开、上下文与提示关、当前轮提示开。
+  for (const [hostConstant, clientField, expected] of [
+    ['DEFAULT_COMMAND_AUTO_EXPAND', 'commandAutoExpand', 'true'],
+    ['DEFAULT_CONTEXT_AUTO_EXPAND', 'contextAutoExpand', 'false'],
+    ['DEFAULT_TURN_NOTICE_AUTO_EXPAND', 'turnNoticeAutoExpand', 'true'],
+  ]) {
+    assert.equal(capture(hostSource, new RegExp(`${hostConstant}\\s*=\\s*(true|false)`), `Host ${hostConstant}`), expected)
+    assert.equal(capture(clientSettings, new RegExp(`${clientField}:\\s*(true|false)`), `Client ${clientField}`), expected)
+  }
+  for (const [hostConstant, clientField] of [
+    ['DEFAULT_COMMAND_COLLAPSE_TIMING', 'commandCollapseTiming'],
+    ['DEFAULT_CONTEXT_COLLAPSE_TIMING', 'contextCollapseTiming'],
+  ]) {
+    assert.equal(capture(hostSource, new RegExp(`${hostConstant}[^=]*=\\s*'([^']+)'`), `Host ${hostConstant}`), 'next-call')
+    assert.equal(capture(clientSettings, new RegExp(`${clientField}:\\s*'([^']+)'`), `Client ${clientField}`), 'next-call')
+  }
+  // Host schema 必须为每个新字段给默认值并声明 volatile（缺字段旧存档由默认值读出）。
+  for (const [fieldConstant, defaultConstant, schema] of [
+    ['COMMAND_AUTO_EXPAND_FIELD', 'DEFAULT_COMMAND_AUTO_EXPAND', 'z\\.boolean\\(\\)'],
+    ['CONTEXT_AUTO_EXPAND_FIELD', 'DEFAULT_CONTEXT_AUTO_EXPAND', 'z\\.boolean\\(\\)'],
+    ['TURN_NOTICE_AUTO_EXPAND_FIELD', 'DEFAULT_TURN_NOTICE_AUTO_EXPAND', 'z\\.boolean\\(\\)'],
+  ]) {
+    assert.match(hostSource, new RegExp(
+      `\\[${fieldConstant}\\]:\\s*${schema}\\s*\\.default\\(${defaultConstant}\\)\\.volatile\\(\\)`,
+    ), `${fieldConstant} 必须带默认值并 volatile`)
+  }
+  for (const [fieldConstant, defaultConstant] of [
+    ['COMMAND_COLLAPSE_TIMING_FIELD', 'DEFAULT_COMMAND_COLLAPSE_TIMING'],
+    ['CONTEXT_COLLAPSE_TIMING_FIELD', 'DEFAULT_CONTEXT_COLLAPSE_TIMING'],
+  ]) {
+    assert.match(hostSource, new RegExp(
+      `\\[${fieldConstant}\\]:\\s*z\\.union\\(\\[\\.\\.\\.COLLAPSE_TIMINGS\\]\\)\\s*`
+      + `\\.default\\(${defaultConstant}\\)\\.volatile\\(\\)`,
+    ), `${fieldConstant} 必须用四时机共享枚举 + 默认值 + volatile`)
+  }
 })
 
 // ── P8：收起时机枚举 ────────────────────────────────────────────────────
@@ -302,8 +355,9 @@ test('两个时机下拉共用同一份选项（思考与工具对称）', () =>
   const usages = [...source.matchAll(/options=\{(\w+)\}/g)].map(match => match[1])
   assert.deepEqual(usages, [
     'groupTimingOptions', 'groupConditionOptions', 'manualRowPolicyOptions',
-    'timingOptions', 'timingOptions', 'scopeOptions', 'heightModeOptions',
-  ], '组级三维用共享枚举生成的三个列表；两个行级时机共用 timingOptions；隐藏范围用 scopeOptions；高度范围用 heightModeOptions')
+    'timingOptions', 'timingOptions', 'scopeOptions',
+    'timingOptions', 'timingOptions', 'heightModeOptions',
+  ], '组级三维用共享枚举生成的三个列表；思考/工具/命令/上下文四个行级时机共用 timingOptions；隐藏范围用 scopeOptions；高度范围用 heightModeOptions')
 })
 
 // ── 操作组三维收起（group + always + collapse）──────────────────────────
@@ -896,7 +950,7 @@ test('zh / en 全量 key 一致，en 用 satisfies 把漂移变成编译期错�
     'en 必须以 `as const satisfies Record<SettingsKey, string>` 声明')
 })
 
-test('settings.sync 的共享字段键清单按顺序覆盖十二个字段', () => {
+test('settings.sync 的共享字段键清单按顺序覆盖十七个字段', () => {
   // 等值链写成 `a === b && c === d && …` 时，新增字段忘记扩展就会静默失去
   // 通知（UI 能改、渲染层不跟随）。共享键清单把「比较哪些字段」集中到一处。
   const block = /const SETTINGS_KEYS = \[([\s\S]*?)\] as const satisfies readonly \(keyof AutoExpandSettings\)\[\]/
@@ -913,10 +967,15 @@ test('settings.sync 的共享字段键清单按顺序覆盖十二个字段', () 
     'reasoningCollapseTiming',
     'toolCollapseTiming',
     'inspectButtonHideScope',
+    'commandAutoExpand',
+    'commandCollapseTiming',
+    'contextAutoExpand',
+    'contextCollapseTiming',
+    'turnNoticeAutoExpand',
     'groupHeightMode',
     'groupHeightUnlimited',
     'groupHeightPercent',
-  ], '浅比较必须覆盖全部十二个设置字段（顺序即 Host 文档字段顺序）')
+  ], '浅比较必须覆盖全部十七个设置字段（顺序即 Host 文档字段顺序）')
   assert.match(clientSettings, /SETTINGS_KEYS\.every\(/,
     'sync 必须用共享键清单做 every 比较，而不是手写等值链')
 })

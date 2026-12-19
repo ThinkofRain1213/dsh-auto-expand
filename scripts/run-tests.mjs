@@ -1,14 +1,16 @@
 /**
  * 跨 Node 版本运行测试。
  *
- * 为什么需要这一层：测试直接 `import` 源码里的 `.ts` / `.tsx` 文件，而其中
- * `use-scroll-follow.ts` 用了**参数属性**（`constructor(private following: …)`），
- * 属于需要「转换」而非仅「剥离」的 TypeScript 语法。
+ * 为什么需要这一层：测试直接 `import` 源码里的 `.ts` / `.tsx` 文件。
  *
- * - Node 22.7 – 25：必须显式传 `--experimental-transform-types`，否则遇到
- *   参数属性会报 `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`。
- * - Node 26+：该标志**已被移除**（转换默认内置），再传会直接 `bad option`
- *   导致测试一条都跑不起来。
+ * - Node 24.22.3 的原生 `--experimental-transform-types` 能处理 `.ts`，但
+ *   **不处理 `.tsx`**；新增的行级披露测试会直接导入 TSX 组件，于是报
+ *   `ERR_UNKNOWN_FILE_EXTENSION`。
+ * - Node 26+ 已移除该标志，内置支持又退化为 strip-only。
+ *
+ * 因此所有支持的 Node 版本统一交给已有的 `scripts/ts-transform.mjs`：
+ * 用 devDependency `typescript` 的 `transpileModule` 做加载期语法转换
+ * （JSX 由 ReactJSX 转换），不依赖 Node 版本内置的 TypeScript 能力。
  *
  * 把版本差异收在这一个文件里，`package.json` 的 `test` 脚本就不必关心它。
  *
@@ -26,19 +28,8 @@ const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** 测试文件所在的目录。 */
 const TEST_DIR = join(PROJECT_ROOT, 'tests')
 
-/** 当前 Node 的主版本号。 */
-const MAJOR = Number(process.versions.node.split('.')[0])
-
-/**
- * 该 Node 版本运行本仓库测试所需的命令行标志。
- *
- * Node 22.7–25：需要 `--experimental-transform-types` 解析参数属性等语法。
- * Node 26+：该标志已被移除，且内置支持退化为 strip-only；改用本地
- * `scripts/ts-transform.mjs` 的加载期转换钩子。详见该文件头部说明。
- */
-const FLAGS = MAJOR >= 26
-  ? ['--import', './scripts/ts-transform.mjs']
-  : ['--experimental-transform-types']
+/** 所有受支持 Node 版本统一使用的加载期 TS/TSX 转换钩子。 */
+const FLAGS = ['--import', './scripts/ts-transform.mjs']
 
 /** 自动发现的测试文件，按名称排序保证顺序稳定。 */
 const FILES = readdirSync(TEST_DIR)

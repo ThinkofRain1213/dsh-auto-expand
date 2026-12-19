@@ -1,5 +1,5 @@
 /**
- * Node 26+ 的 TypeScript 转换钩子（仅测试用）。
+ * TypeScript / TSX 转换钩子（仅测试用）。
  *
  * 背景：Node 26 移除了 `--experimental-transform-types`，内置的 TypeScript
  * 支持退化为**仅剥离**（strip-only）。它会拒绝参数属性这类必须「转换」才能
@@ -11,8 +11,9 @@
  * 转换（`transpileModule`，不做类型检查 —— 类型检查由 `pnpm typecheck` 独立
  * 负责）。不引入任何新依赖。
  *
- * 只在 Node 26+ 由 `scripts/run-tests.mjs` 通过 `--import` 加载；Node 22–25
- * 继续使用原生的 `--experimental-transform-types`，行为不变。
+ * 由 `scripts/run-tests.mjs` 通过 `--import` 在所有受支持的 Node 版本加载。
+ * Node 24 的原生转换不支持 `.tsx`，Node 26 又移除了对应标志；统一走本钩子
+ * 让 `.tsx` 测试在 CI（Node 24.22.3）与本地（Node 26）行为一致。
  */
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'

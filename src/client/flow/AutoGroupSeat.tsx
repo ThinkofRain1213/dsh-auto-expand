@@ -3,7 +3,7 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.2，commit ddac96760b
  *
- * 修改点（七处，其余逐字保留）：
+ * 修改点（九处，其余逐字保留）：
  *   1. 本地 `useDisclosure()` → `useAutoDisclosure(controller.autoOpen, groupResetVersion)`：
  *      body 跟随当前轮窗口与三维判据自动展开/收起，并保留手动覆盖语义。
  *   2. 新增自动展开时的滚动定位：官方 `toggle` 里有 `initialize(...)`，
@@ -16,6 +16,11 @@
  *   6. body 接入三维收起 controller，并通过 context 下发独立 registry 与 reset 代次；
  *      行级 `auto` 仍使用旧的自动展开窗口公式。
  *   7. 自动收起前把 body 内焦点交给标题按钮，避免官方焦点保护重新展开 body。
+ *   8. 组关闭首帧保留实际高度：复用官方 `shownCap` 生命周期，
+ *      `resolveClosingHeight()` 决定这一帧是记录当前设置还是沿用旧样式。
+ *   9. 把 `members !== undefined` 作为 body 的**实际挂载**信号传给
+ *      `useProcessScroll`：本组件在 `members === undefined` 时返回 `null`，
+ *      首帧没有 body；没有这个信号，观察器与定位在就绪后永远不会重建。
  *
  * 保留不动（关键）：
  *   - `capped` 计算 → 400px 高度上限（官方逐字保留，见 spec/MOTION-PLAN.md 6.4）
@@ -36,11 +41,12 @@ import type { ChatStoreState, ProcessActivity, RunningProcessActivity } from '@d
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
 import { turnProcessOpen } from '../contract/chat-contract.ts'
 import { useAutoDisclosure } from '../auto-disclosure.ts'
-import { startedAnchorOfNode, stepOfNode } from '../collapse-timing.ts'
+import { latestStartedAnchorOf, latestStepOf } from '../collapse-timing.ts'
 import { useAutoExpandSettings } from '../settings.ts'
-import { groupHeight } from '../group-height.ts'
+import { groupHeight, type GroupHeightStyle } from '../group-height.ts'
 import { GroupOpenContext, type GroupOpenState } from '../group-open-context.ts'
 import { AutoNodeSeat } from './AutoNodeSeat.tsx'
+import { resolveClosingHeight } from './closing-height.ts'
 import { chatRenderKey, hiddenOrCollapsing, processTitle } from './flow-utils.ts'
 import { useProcessScroll } from './use-process-scroll.ts'
 import { useGroupCollapseController } from './use-group-collapse.ts'
@@ -101,6 +107,21 @@ const PROCESS_ICONS: Record<ProcessTitleActivity, ReactNode> = {
 /** 两个运行中标题是否等价。 */
 function sameLiveProcessTitle(left: LiveProcessTitle, right: LiveProcessTitle): boolean {
   return left.activity === right.activity && left.detail === right.detail && left.preparing === right.preparing
+}
+
+/**
+ * 两份高度样式是否逐字段相同。
+ *
+ * 渲染期派生 state 必须按**值**比较：`groupHeight()` 每次调用都返回新对象，
+ * 直接比较引用会让每次渲染都判定为变化并 setState，形成无限渲染。
+ * @param left - 上一次记录的高度样式。
+ * @param right - 本帧解析出的高度样式。
+ * @returns 两者语义相同时为真。
+ */
+function sameGroupHeightStyle(left: GroupHeightStyle | null, right: GroupHeightStyle | null): boolean {
+  if (left === right) return true
+  if (left === null || right === null) return false
+  return left.maxHeight === right.maxHeight && left.overflowY === right.overflowY
 }
 
 /**
@@ -237,24 +258,19 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   // 同一批的三条工具会在执行前就分出胜负，只有序号最大的那条能展开
   // ——真机已复现「只有 C 展开」。
   //
+  // 为什么批次坐标必须从 `location` 恢复：工具进入 `result` 阶段后
+  // `data.root.step` 就消失（`ToolResultNode` 没有 `step` 字段）。`stepOfNode`
+  // 因此优先读 `node.location.step.step`，组级聚合（`latestStepOf`）随之
+  // **不会回退**——否则 step5 的成员会被误判成「最新一批」而永久展开。
+  // 这不靠任何历史 state：重挂载时从当前可证明的坐标重新派生，全部未知时
+  // 仍 fail-open（宁可保守展开，也不虚构过去的值）。
+  //
   // 两个选择器都返回原始值（number | undefined），React 按 `Object.is` 比较，
   // 不会像返回新对象那样每次渲染都判定为变化。
-  const latestStep = props.useChat((snapshot) => {
-    let latest: number | undefined
-    for (const member of members ?? []) {
-      const step = stepOfNode(snapshot.nodes.get(member.key))
-      if (step !== undefined && (latest === undefined || step > latest)) latest = step
-    }
-    return latest
-  })
-  const latestStartedAnchorSeq = props.useChat((snapshot) => {
-    let latest: number | undefined
-    for (const member of members ?? []) {
-      const started = startedAnchorOfNode(snapshot.nodes.get(member.key))
-      if (started !== undefined && (latest === undefined || started > latest)) latest = started
-    }
-    return latest
-  })
+  const latestStep = props.useChat((snapshot) =>
+    latestStepOf(members ?? [], key => snapshot.nodes.get(key)))
+  const latestStartedAnchorSeq = props.useChat((snapshot) =>
+    latestStartedAnchorOf(members ?? [], key => snapshot.nodes.get(key)))
   const groupOpenState = useMemo<GroupOpenState>(
     () => ({
       open,
@@ -313,7 +329,12 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   }, [actionBodyRef])
   const contentRef = useRef<HTMLDivElement>(null)
   const bodyId = useId()
-  const { edges, events, initialize, realign } = useProcessScroll(actionBodyRef, contentRef, open, grouped)
+  // 改动 9：`members !== undefined` 是 body 的**实际挂载**等价信号。
+  // 本组件在数据未就绪时返回 `null`，首帧没有 body；只传 open/grouped 会让
+  // 绑定 effect 永远不重跑（观察器与定位都丢失）。
+  const { edges, events, initialize, realign } = useProcessScroll(
+    actionBodyRef, contentRef, open, grouped, members !== undefined,
+  )
   // ── 改动 2：自动展开的滚动定位 ──────────────────────────────────────────
   // 官方 `toggle` 在**手动**展开时调用 `initialize(...)`；自动展开不经过它，
   // 若不补这一步，body 会停在 `scrollTop = 0`。
@@ -351,7 +372,6 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
   const shownCap = !grouped ? false : open ? true : undefined
   const [closingCap, setClosingCap] = useState(shownCap ?? true)
   if (shownCap !== undefined && shownCap !== closingCap) setClosingCap(shownCap)
-  if (members === undefined) return null
   // 高度上限只作用于读者打开的 group；正在关闭的 body 保留平铺高度，
   // 使过渡从屏幕上的样子开始，而不是先跳到上限。（官方逐字保留）
   const capped = grouped && (!deferCompletedTurns || (shownCap ?? closingCap))
@@ -370,6 +390,27 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     mode: settings.groupHeightMode,
     percent: settings.groupHeightPercent,
   })
+  // 改动 6：组关闭首帧保留实际高度。
+  //
+  // `groupHeight()` 每帧按当前设置重算。组一关闭 `isCurrent` 变假，
+  // 50% / unlimited 会在收起动画的第一帧跳回官方上限 —— 屏幕上的实际
+  // 高度没有被保留。这里用与 `closingCap` **完全相同**的 `shownCap`
+  // 生命周期派生状态：
+  //
+  // - `shownCap` 有定义（展开 / 平铺）：记录本帧按当前设置算出的样式；
+  // - `shownCap` 为 `undefined`（正在关闭）：沿用上一次记录的样式。
+  //
+  // 不监听 `transitionend`、不用定时器，reduced-motion 与无动画路径因此
+  // 完全一致；state 初始为 `null`，卸载/重建不会恢复旧实例的值。
+  //
+  // 与 `closingCap` 一样必须在 `return null` 之前：`setClosingHeight` 是
+  // 渲染期 setState，放在条件返回之后会违反 hooks 规则。
+  const [closingHeight, setClosingHeight] = useState<GroupHeightStyle | null>(
+    shownCap === undefined ? null : height,
+  )
+  const heightStyle = resolveClosingHeight(closingHeight, shownCap, height)
+  if (shownCap !== undefined && !sameGroupHeightStyle(closingHeight, heightStyle)) setClosingHeight(heightStyle)
+  if (members === undefined) return null
   const classes = [css.body, !capped ? css.expandedBody : '',
     capped && edges.canScrollUp ? css.fadeTop : '', capped && edges.canScrollDown ? css.fadeBottom : '']
   return (
@@ -383,7 +424,7 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
           titleButtonRef={titleButtonRef} />
       </div>
       <div ref={bodyRef} id={bodyId} className={classes.join(' ')} data-step-process-body
-        style={height ?? undefined}
+        style={heightStyle ?? undefined}
         data-scroll-up={edges.canScrollUp || undefined} data-scroll-down={edges.canScrollDown || undefined}
         {...events}>
         <div ref={contentRef} className={css.content} data-step-process-content data-chat-flow="">

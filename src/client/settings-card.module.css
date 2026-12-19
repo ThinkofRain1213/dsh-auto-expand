@@ -22,6 +22,23 @@
 }
 
 /*
+ * 写入失败时卡片顶部的可访问错误提示（`role="alert"`）。
+ *
+ * 本卡片立即生效，没有官方表单的「保存」按钮：Host 拒绝或传输异常时，
+ * 若不给任何提示，用户只会看到开关弹回去而不知道原因。
+ *
+ * 用错误色 token 而不是橙色警告色：橙色（`.warnBadge`）表达「值太小」，
+ * 红色表达「这次修改没有落地」，两者语义不同。
+ */
+.saveError {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/*
  * 一行设置：名称/描述在左，控件在右。
  *
  * `padding: 12px 0` 而不是 16px —— 这是**官方设置页字段的纵向留白**
@@ -348,9 +365,18 @@
  * `.fieldGated` 前缀提高特异性来覆盖，并且**同样用颜色 token 而不是 opacity**
  * ——原因与 `.gated` 相同：`opacity` 会让元素成为独立合成层，
  * 页面上任何一个 `Switch` 播放动画都会触发重合成，肉眼可见亮度抖动。
+ *
+ * ## 为什么只 dim 标签与 `.hintText`，**不碰 `<p>`**
+ *
+ * 官方 `SettingsValueField` 的说明文字与错误文字都是 `<p>`（`.hint` / `.invalid`），
+ * 两者在 DOM 上无法用选择器区分。早先这里写成 `.fieldGated p`，于是锁定行里
+ * 的 **invalid 红字也被改灰** —— 用户看不出「输入非法」这个最需要看见的状态。
+ *
+ * 本卡片不向官方传 `hint`（描述行由 `NumberRow` 自己渲染），所以锁定说明只
+ * 出现在自己的 `.hintText` 上；官方 `<p>` 只剩 invalid 一种，必须保持红色。
  */
 .fieldGated label,
-.fieldGated p {
+.fieldGated .hintText {
   color: var(--dsw-alias-label-dimmed);
 }
 

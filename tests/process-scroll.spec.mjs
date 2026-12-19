@@ -10,10 +10,17 @@
  * `scrollTop`；`sample()` 把"scrollTop 变了"当成"读者滚了"，关掉跟随。
  * 而 `following` 一旦为 false 只有手动滚到底才恢复（`toBottom` 是唯一
  * 恢复入口，它的准入条件就是"已在跟随"），所以表现为永久失效。
+ *
+ * 文件后半段（第四次修复）在同一个文件里执行**真实 `useProcessScroll`**：
+ * 用 `createNodeMock` 与可控 `ResizeObserver` 覆盖 body 首帧不存在、
+ * 读者输入作废定位意图、cleanup 取消观察器这三条接线路径。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import React from 'react'
+import TestRenderer from 'react-test-renderer'
 import { ScrollFollow, scrollMetrics } from '../src/client/flow/use-scroll-follow.ts'
+import { useProcessScroll } from '../src/client/flow/use-process-scroll.ts'
 
 /** 构造一个可读写的假滚动容器。 */
 function fakeBody({ top = 0, height = 400, scrollHeight = 400 } = {}) {
@@ -181,3 +188,219 @@ test('读者真实的向上滚动仍然关掉跟随（修复没有吞掉读者�
   assert.equal(follow.active, false, '读者真的往上滚，跟随必须关掉')
 })
 
+// ── 第四次修复：真实 hook 的挂载与中断生命周期 ──────────────────────────
+//
+// 上面的用例只覆盖 `ScrollFollow` 状态机。滚动失效还有一半在**接线**里：
+// 消费 `initialPosition` 的唯一入口是 `sync('resize')`（由 ResizeObserver
+// 回调触发），而 `AutoGroupSeat` 在 `members === undefined` 时返回 `null`，
+// 所以首帧 `bodyRef.current === null`：
+//
+//   - 绑定 effect 提前返回，且**没有**任何依赖变化 —— `members` 就绪后
+//     ResizeObserver 永远不会重建，定位意图也永远没人兑现；
+//   - `initialize` 登记的意图是"一次性"的，读者一旦接管（滚轮/触摸/指针/
+//     滚动键）就必须作废；否则之后任意一次合法 resize 都会把读者拽回底部；
+//   - 无效 body 与 cleanup 同理：无法兑现的意图必须丢弃，不能让下一个
+//     body 实例替它执行。
+//
+// 这里执行**真实 `useProcessScroll`**：`createNodeMock` 提供可读写的假
+// 容器，`ResizeObserver` 换成由测试显式触发的替身。不复制任何状态机。
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+/** 被创建的观察器，按创建顺序。 */
+const observers = []
+
+/** 每次 body 主机元素挂载时生成的假容器。 */
+const bodies = []
+
+/** 由测试显式触发的 ResizeObserver。 */
+class ControllableResizeObserver {
+  /** @param {() => void} callback - 尺寸变化回调。 */
+  constructor(callback) {
+    this.callback = callback
+    this.targets = []
+    this.disconnected = false
+    observers.push(this)
+  }
+
+  /** @param {object} target - 被观察的节点。 */
+  observe(target) { this.targets.push(target) }
+
+  /** 断开观察。 */
+  disconnect() { this.disconnected = true }
+
+  /** 模拟一次真实尺寸变化。 */
+  trigger() { this.callback() }
+}
+
+globalThis.ResizeObserver = ControllableResizeObserver
+
+/** 最近一次渲染得到的 hook 返回值。 */
+let hook
+
+/**
+ * 构造一个可读写的假滚动容器。
+ *
+ * `floor = scrollHeight - clientHeight = 800`：定位到底部就是 `scrollTop = 800`。
+ * @returns {object} 假 body（含监听器账本）。
+ */
+function createBodyMock() {
+  /** @type {Map<string, Function[]>} */
+  const listeners = new Map()
+  return {
+    clientHeight: 400,
+    scrollHeight: 1200,
+    scrollTop: 0,
+    scrollTo(options) { this.scrollTop = options.top },
+    closest() { return null },
+    addEventListener(type, listener) {
+      const registered = listeners.get(type) ?? []
+      registered.push(listener)
+      listeners.set(type, registered)
+    },
+    removeEventListener(type, listener) {
+      const registered = listeners.get(type)
+      if (registered === undefined) return
+      const index = registered.indexOf(listener)
+      if (index >= 0) registered.splice(index, 1)
+    },
+    /** @param {string} type - 事件类型。 @returns {number} 当前监听器数量。 */
+    listenerCount(type) { return listeners.get(type)?.length ?? 0 },
+  }
+}
+
+/**
+ * 宿主节点替身：body 与 content 各自可识别，其余节点只要不抛错。
+ * @param {object} element - React 主机元素。
+ * @returns {object} 节点替身。
+ */
+function createNodeMock(element) {
+  const props = element.props ?? {}
+  if ('data-step-process-body' in props) {
+    const body = createBodyMock()
+    bodies.push(body)
+    return body
+  }
+  return { scrollTop: 0, closest: () => null, addEventListener() {}, removeEventListener() {} }
+}
+
+/**
+ * 探针：执行生产 `useProcessScroll`。
+ * @param {object} props - 展开 / 高度上限 / body 就绪信号。
+ * @returns {object | null} body 就绪前不渲染任何主机节点。
+ */
+function Probe({ open, grouped, bodyReady }) {
+  const bodyRef = React.useRef(null)
+  const contentRef = React.useRef(null)
+  hook = useProcessScroll(bodyRef, contentRef, open, grouped, bodyReady)
+  return bodyReady
+    ? React.createElement(
+      'div',
+      { ref: bodyRef, 'data-step-process-body': true },
+      React.createElement('div', { ref: contentRef, 'data-step-process-content': true }),
+    )
+    : null
+}
+
+/**
+ * 挂载探针。
+ * @param {object} props - 初始状态。
+ * @returns {object} `react-test-renderer` 实例。
+ */
+function mountProbe(props) {
+  let renderer
+  TestRenderer.act(() => {
+    renderer = TestRenderer.create(React.createElement(Probe, props), { createNodeMock })
+  })
+  return renderer
+}
+
+/**
+ * 用新状态重渲染。
+ * @param {object} renderer - `react-test-renderer` 实例。
+ * @param {object} props - 新状态。
+ */
+function updateProbe(renderer, props) {
+  TestRenderer.act(() => {
+    renderer.update(React.createElement(Probe, props))
+  })
+}
+
+/** 清空跨用例的观察器与容器账本。 */
+function resetProbe() {
+  observers.length = 0
+  bodies.length = 0
+  hook = undefined
+}
+
+test('body 首帧未就绪：就绪后必须重建观察器并兑现已登记的定位', () => {
+  resetProbe()
+  const renderer = mountProbe({ open: true, grouped: true, bodyReady: false })
+  assert.equal(observers.length, 0, 'body 为 null 时不能建立观察器')
+  assert.equal(bodies.length, 0)
+
+  // `AutoGroupSeat` 的 align effect 在 body 就绪前登记意图（同一提交内）。
+  hook.initialize('bottom')
+
+  updateProbe(renderer, { open: true, grouped: true, bodyReady: true })
+  const body = bodies.at(-1)
+  assert.equal(observers.length, 1, 'body 就绪后必须重新绑定 ResizeObserver')
+  assert.equal(observers[0].targets[0], body, '必须观察 body 本身')
+  assert.equal(observers[0].targets.length, 2, 'content 也必须被观察')
+  assert.equal(body.listenerCount('scrollend'), 1, '必须重新绑定 scrollend')
+  assert.equal(body.scrollTop, 800, '已登记的 bottom 定位必须在同一帧兑现')
+  TestRenderer.act(() => { renderer.unmount() })
+})
+
+for (const [name, fire] of [
+  ['滚轮', () => hook.events.onWheel()],
+  ['触摸开始', () => hook.events.onTouchStart()],
+  ['指针按下', () => hook.events.onPointerDown()],
+  ['未被阻止的滚动键', () => hook.events.onKeyDown({ defaultPrevented: false, key: 'PageDown' })],
+]) {
+  test(`initialize 后${name}：后续合法 resize 不得执行旧 jump`, () => {
+    resetProbe()
+    const renderer = mountProbe({ open: true, grouped: true, bodyReady: true })
+    const body = bodies.at(-1)
+    assert.equal(observers.length, 1)
+
+    hook.initialize('bottom')
+    TestRenderer.act(() => { fire() })
+    TestRenderer.act(() => { observers[0].trigger() })
+
+    assert.equal(body.scrollTop, 0, '读者输入已取消旧意图：resize 只能采样，不能定位')
+    TestRenderer.act(() => { renderer.unmount() })
+  })
+}
+
+test('cleanup 取消观察器并清除待执行定位：body 重新就绪不得执行旧 jump', () => {
+  resetProbe()
+  const renderer = mountProbe({ open: true, grouped: true, bodyReady: true })
+  const first = bodies.at(-1)
+  assert.equal(observers.length, 1)
+
+  hook.initialize('bottom')
+  updateProbe(renderer, { open: true, grouped: true, bodyReady: false })
+  assert.equal(observers[0].disconnected, true, 'body 卸载时必须断开观察器')
+  assert.equal(first.listenerCount('scrollend'), 0, '必须移除 scrollend 监听')
+
+  updateProbe(renderer, { open: true, grouped: true, bodyReady: true })
+  assert.equal(observers.length, 2, '重新就绪必须建立新的观察器')
+  assert.equal(bodies.at(-1).scrollTop, 0, 'cleanup 已清除旧意图：新 body 不得执行旧 jump')
+  TestRenderer.act(() => { renderer.unmount() })
+})
+
+test('无效 body 分支清除待执行定位：body 就绪前登记、open 翻转后不得残留', () => {
+  resetProbe()
+  const renderer = mountProbe({ open: false, grouped: true, bodyReady: false })
+  assert.equal(observers.length, 0)
+
+  hook.initialize('bottom')
+  // open 翻转会让绑定 effect 以「body 仍为 null」重跑：无效分支必须丢弃意图。
+  updateProbe(renderer, { open: true, grouped: true, bodyReady: false })
+  updateProbe(renderer, { open: true, grouped: true, bodyReady: true })
+
+  assert.equal(observers.length, 1)
+  assert.equal(bodies.at(-1).scrollTop, 0, '无法兑现的意图必须丢弃，不能留给下一个 body 实例')
+  TestRenderer.act(() => { renderer.unmount() })
+})

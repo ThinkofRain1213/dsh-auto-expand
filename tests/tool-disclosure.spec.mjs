@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { toolStarted } from '../src/client/collapse-timing.ts'
 import { toolAutoOpen, toolRowAutoOpen } from '../src/client/tool/tool-auto-open.ts'
 
 /**
@@ -137,6 +138,49 @@ test('toolRowAutoOpen：跟随四个收起时机', () => {
 test('toolRowAutoOpen：未开始的行在 next-call 下不展开', () => {
   // preparing 阶段的工具不该算作「最新一条已开始的操作」。
   assert.equal(toolRowAutoOpen(rowInput({ timing: 'next-call', started: false })), false)
+})
+
+test('toolRowAutoOpen：started=false 否决全部四个时机', () => {
+  // 「未开始」是四个时机**共享**的否决门，不是 next-call 专属：
+  // 参数还在流式（preparing）时，这一行根本还没轮到执行。
+  //
+  // | 时机 | 旧行为的错误来源 |
+  // |---|---|
+  // | self | `!done` → 未完成 → 展开 |
+  // | next-node | `step >= latestStep` → 同批 → 展开 |
+  // | group | 恒真 → 展开 |
+  // | next-call | 已正确（`started &&` 只在这里） |
+  for (const timing of ['self', 'next-call', 'next-node', 'group']) {
+    for (const done of [false, true]) {
+      assert.equal(toolRowAutoOpen(rowInput({ timing, started: false, done })), false,
+        `timing=${timing} done=${done}：未开始的行一律不展开`)
+    }
+  }
+  // 对照：同一条输入把 started 打开后，各时机的原有语义不变。
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'self', started: true, done: false })), true)
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'next-node', started: true })), true)
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'group', started: true, done: true })), true)
+})
+
+test('toolRowAutoOpen：未知 phase 的行按未开始处理', () => {
+  // 上游新增阶段 / 损坏存档读出的 phase 不认识时，不得当成「已开始」而弹出。
+  // 这里用真实生产的 `toolStarted` 把 phase 翻成 started，再走判据。
+  for (const timing of ['self', 'next-call', 'next-node', 'group']) {
+    assert.equal(toolRowAutoOpen(rowInput({ timing, started: toolStarted({ phase: 'mystery' }) })), false,
+      `timing=${timing}：未知 phase 不得展开`)
+  }
+  assert.equal(toolStarted({ phase: 'mystery' }), false, '未知 phase 不算已开始')
+})
+
+test('toolRowAutoOpen：本行 step 未知时 fail-open（保持展开）', () => {
+  // result 重挂载后若既没有 location 也没有 start 字段，step 是未知的。
+  // 未知必须保持展开，不能被当成 0 而误收起。
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'next-node', step: undefined, latestStep: 5 })), true)
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'next-node', step: undefined, latestStep: undefined })), true)
+  // 其它时机不受影响：self 仍看 done、group 仍恒真、next-call 仍看操作坐标。
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'self', step: undefined, done: true })), false)
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'group', step: undefined })), true)
+  assert.equal(toolRowAutoOpen(rowInput({ timing: 'next-call', step: undefined })), true)
 })
 
 test('toolRowAutoOpen：这条判据同时决定「行是否展开」与「按钮是否隐藏」', () => {

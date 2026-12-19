@@ -1,0 +1,15 @@
+/**
+ * 克隆自 `markdown-labels.ts`（16 行）。
+ *
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ *
+ * 逐字保留。为 Cordis-free 的 Markdown 原语构建本地化文案。
+ */
+import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives';
+import type { ChatViewSlotProps } from '../contract/slots.ts';
+/**
+ * 为一次 locale 修订构建完整的 Markdown chrome 文案。
+ * @param t - Chat locale 座位。
+ * @returns 代码块与脚注的文案。
+ */
+export declare function markdownLabels(t: ChatViewSlotProps['t']): MarkdownLabels;

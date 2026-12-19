@@ -37,7 +37,7 @@
 | 信号 | 思考 | 工具 |
 |---|---|---|
 | `done` | `!running`（非流式尾部） | `'kind' in node.data.root`（`result` 阶段） |
-| `isLatestBatch`（step） | `data.step` | `data.root.step`（`result` 阶段用 `useRef` 固定） |
+| `isLatestBatch`（step） | `data.step`（`location` 优先） | `stepOfNode`：`location.step.step` → `data.root.step` → `undefined`（fail-open） |
 | `isLatestNode`（anchorSeq） | 节点自带 | 节点自带 |
 
 **默认值：思考与工具都是 3（下一批操作出现时）**（2026-10-23 用户指定）。
@@ -100,14 +100,14 @@
 | 下一段思考 | 6 | 三个工具收起，思考展开 |
 | 再下一个工具 | 7 | 思考收起，工具展开 |
 
-### 2.3.1 二次修正：`step` 在 `result` 阶段会消失（真机验收发现）
+### 2.3.1 二次修正：`step` 在 `result` 阶段不再来自 `data.root.step`
 
 改用 `step` 后真机仍报三种怪象：**工具一完成就收起**、**全部完成后反而全展开**、
 **下一段思考出现时全部收起**。
 
 **根因**：上游 `ToolResultNode`（`ui-conversation/.../contract/records.ts:161-183`）
-**不继承 `ToolCallHead`，根本没有 `step` 字段**（只有 `seq` / `time`）。
-工具一进入 `result` 阶段，`root.step` 立刻变 `undefined`，当作 0 之后：
+**不继承 `ToolCallHead`，没有 `data.root.step` 字段**（只有 `seq` / `time`）。
+工具一进入 `result` 阶段，`root.step` 立刻变 `undefined`；若把它当成 `0`：
 
 | 时刻 | 判据看到 | 后果 |
 |---|---|---|
@@ -115,21 +115,27 @@
 | 全部完成 | 所有 step 都是 0，最新也是 0 | `0 >= 0` → **全部展开** |
 | 思考出现 | 全部 0 < 新 step | **全部收起** |
 
-**修法**：在 `AutoToolCallTree` 里用 `useRef` 记住最后一次读到的 `step`，
-`result` 阶段沿用（`useStableToolStep`）。同一 `tool-call` 节点在 `start → result`
-之间复用同一个组件实例（keyed slot 的 key 不变），所以 ref 活着；节点若因分页/滚动
-被卸载重建，ref 归零 → 退化为「拿不到信息」的保守一侧。
+**修法**：不从会随阶段变形的 `data.root.step` 取坐标，改由 `stepOfNode()` 按
+`location → start 字段 → undefined` 派生：
 
-**为什么 `stepOfNode` 不需要同样处理**：它对 `result` 阶段的工具返回 `undefined`，
-而 `isLatestStep(step, undefined)` 恒为真 —— 组内最新成员若是刚完成的工具，
-所有工具行都被判为最新、**保持展开**。这恰好就是期望行为。
+1. `node.location.kind === 'step'` → `location.step.step`（引擎坐标，**全阶段稳定**，
+   `result` 阶段仍在）；
+2. 回退 `assistant-step → data.step` / `tool-call → data.root.step`（仅 start 阶段可用）；
+3. 仍未知 → `undefined`，由 `isLatestStep` 做 fail-open。
 
-**教训**：不要把「跨阶段不变的信息」建立在一个**会随阶段变形的字段**上。
-`step` 只在 `preparing` / `start` 阶段存在，`anchorSeq` 才是全阶段稳定的节点级字段
-——但 `anchorSeq` 粒度太细（每节点唯一），不能直接表达「批次」。两者都不合适时，
-正确做法是**在插件侧把信息固定下来**（ref），而不是换一个同样是阶段性的字段。
+早先在渲染期用 `useRef` 记住 `start` 阶段的 `step`（`useStableToolStep`）的做法
+**已删除**：ref 只在**同一个组件实例**里活着，分页、虚拟滚动、整轮折叠再展开都会
+卸载并重建组件，ref 归零后坐标会被写坏成 `0` —— 而 `0` 不是「未知」，会被判成
+「非最新一批」而误收起。`location` 由引擎按事件在 Session 层级里的位置解析
+（`tool/result` 事件仍落在它所属的 step 里），同一节点的 `step` 在整个生命周期内、
+以及卸载重挂载之后都保持稳定。
 
-**判据**：`isLatestStep(step, latestStep)` → `latestStep === undefined || step >= latestStep`。
+**为什么未知必须 fail-open**：`step === undefined` 时若当作 `0`，组内最新 step 一
+变大就会误收起。拿不到信息时多展开是安全的一侧，因此
+`latestStep === undefined || step === undefined || step >= latestStep`。
+
+**判据**：`isLatestStep(step, latestStep)` → `latestStep === undefined ||
+step === undefined || step >= latestStep`。
 
 用 `>=` 而不是 `==`：组内最新 step 单调不减，正常流程下等价；成员列表暂时不完整时
 `>=` 只会多展开、不会误收，是安全的一侧。
@@ -138,12 +144,13 @@
 
 | 信号 | 来源 |
 |---|---|
-| 思考自己的 step | `node.data.step`（`AssistantChatData.step`） |
-| 工具自己的 step | `node.data.root.step`（`ToolCallHead.step`） |
-| 组内最新 step | `members.at(-1).key` → `useChatNode(lastKey, stepOfNode)` |
+| 思考自己的 step | `stepOfNode(node)`：`location.step.step` → `data.step` → `undefined` |
+| 工具自己的 step | `stepOfNode(node)`：`location.step.step` → `data.root.step` → `undefined` |
+| 组内最新 step | `latestStepOf(members, nodeOf)`（逐成员做同样的 location 回退） |
 
-**取「组内最新 step」只需一个 hook 调用**（`members` 有序，取最后一项），
-不需要遍历成员——这是该修法很轻的关键。
+**取「组内最新 step」需要遍历成员**：`useChatNode` 只能在固定 key 上取一个节点、
+不能遍历成员列表，因此 `AutoGroupSeat` 直接读快照里的节点存储，用
+`latestStepOf` 对每个成员做 `stepOfNode` 回退——这是该修法很轻的关键。
 
 ### 2.4 已知限制：自动收起会连带卸载行内浮层
 

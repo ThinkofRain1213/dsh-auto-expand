@@ -84,6 +84,8 @@
 export interface AutoDisclosure {
   /** 当前是否展开。 */
   readonly open: boolean
+  /** 是否仍跟随自动状态（未被用户覆盖）。 */
+  readonly following: boolean
   /** 用户显式设置。 */
   setOpen(open: boolean): void
   /** 用户切换。 */
@@ -92,8 +94,10 @@ export interface AutoDisclosure {
 
 /**
  * @param autoOpen 当前"应当处于"的自动状态。变化时清空手动覆盖。
+ * @param resetVersion 外层 Turn 的 disclosure 重置版本。变化时同样清空
+ *   所有手动覆盖（不区分手动展开/手动收起）。
  */
-export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure
+export function useAutoDisclosure(autoOpen: boolean, resetVersion?: number): AutoDisclosure
 ```
 
 ### 3.2 语义
@@ -101,25 +105,31 @@ export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure
 | 概念 | 定义 |
 |---|---|
 | `autoOpen` | 外部计算的期望状态。唯一由业务逻辑决定。 |
-| `override` | 用户手动选择。仅在 `autoOpen` 不变期间有效。 |
+| `override` | 用户手动选择。仅在 `autoOpen` 与 `resetVersion` 都不变期间有效。 |
 | `open` | 实际渲染状态 = `override ?? autoOpen` |
 
-**关键规则**：`autoOpen` 一旦变化，`override` 立即丢弃。
+**关键规则**：`autoOpen` 或 `resetVersion` 一旦变化，`override` 立即丢弃，
+`open` 按**当前** `autoOpen` 重新派生。
 
-这条规则实现"折叠只触发一次"（S-5）：group 从"未关闭"变"已关闭"时 `autoOpen` 由 `true` 变 `false`，override 被清空，渲染折叠。此后 `autoOpen` 恒为 `false`，用户手动展开即设置 `override=true`，且因 `autoOpen` 不再变化，override 永久保持。
+`autoOpen` 这条规则实现"折叠只触发一次"（S-5）：group 从"未关闭"变"已关闭"时 `autoOpen` 由 `true` 变 `false`，override 被清空，渲染折叠。此后 `autoOpen` 恒为 `false`，用户手动展开即设置 `override=true`，且因 `autoOpen` 不再变化，override 永久保持。
+
+`resetVersion` 这条是**官方的历史 reset 行为**（见 5.5）：整轮被隐藏再显示时，官方 `disclosureReset` 递增，内层行必须像官方 `useDisclosure` 一样回到当前自动状态。两种来源的覆盖都清除——手动展开与手动收起没有区别。
 
 ### 3.3 实现
 
 ```ts
-export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
+export function useAutoDisclosure(autoOpen: boolean, resetVersion = 0): AutoDisclosure {
   // 已观察到的 autoOpen。与当前值不同说明发生了自动转换。
   const [seen, setSeen] = useState(autoOpen)
+  // 已观察到的 resetVersion。与当前值不同说明外层 Turn 要求重置。
+  const [seenReset, setSeenReset] = useState(resetVersion)
   // 用户覆盖。undefined 表示跟随自动。
   const [override, setOverride] = useState<boolean | undefined>(undefined)
 
   // 派生态：渲染期检测变化并同步，React 会在同一次渲染中重跑（收敛）。
-  if (autoOpen !== seen) {
+  if (autoOpen !== seen || resetVersion !== seenReset) {
     setSeen(autoOpen)
+    setSeenReset(resetVersion)
     setOverride(undefined)
   }
 
@@ -127,7 +137,7 @@ export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
   const setOpen = useCallback((next: boolean) => { setOverride(next) }, [])
   const toggle = useCallback(() => { setOverride(prev => !(prev ?? autoOpen)) }, [autoOpen])
 
-  return { open, setOpen, toggle }
+  return { open, following: override === undefined, setOpen, toggle }
 }
 ```
 
@@ -141,9 +151,9 @@ export function useAutoDisclosure(autoOpen: boolean): AutoDisclosure {
 
 ### 3.4 性能保证
 
-- `autoOpen` 不变时：**零 setState**，无额外渲染。
-- `autoOpen` 变化时：一次 setState + 一次重渲染。
-- 流式输出期间 `autoOpen` 恒定（思考结束前 `running` 恒为 true），因此**流式不影响性能**。
+- `autoOpen` 与 `resetVersion` 都不变时：**零 setState**，无额外渲染。
+- 任一变化时：一次 setState + 一次重渲染。
+- 流式输出期间 `autoOpen` 恒定（思考结束前 `running` 恒为 true），`resetVersion` 也只在整轮隐藏时递增，因此**流式不影响性能**。
 
 ---
 
@@ -185,9 +195,9 @@ AutoFlow (props: ChatFlowSlotProps)
 | 93-103 | `turnProcess` useMemo | **原样** |
 | 104-110 | `controllerInactive` / `compactAnswer` / `processHidden` | **原样** |
 | 111-114 | `revealProcess` / `useGroupAction` | **原样** |
-| 115-124 | `disclosureReset` + 重置 effect | **原样**（但它只服务官方 tool 行，见 5.5） |
+| 115-124 | `disclosureReset` + 重置 effect | **原样**（同时经 `DisclosureResetContext` 供本插件内层行订阅，见 5.5） |
 | 125-139 | `owner` useMemo | **原样** |
-| 140-174 | 渲染 | 原样 |
+| 140-174 | 渲染 | 原样 + 用 `DisclosureResetContext.Provider` 包住 `renderSlot` |
 
 **结论**：`AutoNodeSeat` 相对官方**几乎无改动**，只把渲染的 group 组件换掉。这是刻意的——第一层逻辑完全交给官方。
 
@@ -436,41 +446,45 @@ const { open, toggle } = useAutoDisclosure(running && groupOpen)
 
 两者任一先发生，`autoOpen` 都变 false，`useAutoDisclosure` 清空 override 并折叠。**无需额外逻辑。**
 
-### 5.5 `disclosureReset` 的实际归属（一处需要更正的旧说法）
+### 5.5 `disclosureReset` 的归属（已修正）
 
-官方 `ChatNodeSeat` 有这套机制（`ChatNodeSeat.tsx:115-124`）：group 隐藏时递增
-`disclosureReset`，`useDisclosure` 检测版本变化即重置。链路是
+官方 `ChatNodeSeat` 有这套机制（`ChatNodeSeat.tsx:115-124`）：整轮被隐藏且正在
+收起时递增 `disclosureReset`，`useDisclosure` 检测版本变化即重置。链路是
 
 ```
 ChatNodeSeat → AssistantNodeView(props.useDisclosure) → AssistantMarkdown
   → ReasoningRow → useDisclosure() 读 reset 版本
 ```
 
-**本插件在这条链路上把 `useDisclosure` 断开了**：`AutoAssistantNodeView` 不再接收
-也不再透传它，`AutoReasoningRow` 用的是 `useAutoDisclosure`。因此：
+本插件替换了内层行的 disclosure（`AutoReasoningRow` 与 `useAutoToolDisclosure`
+都用 `useAutoDisclosure`），因此**必须自己把版本接上**，否则会出现真实分叉：
 
 | 组件 | 是否消费 `disclosureReset` |
 |---|---|
-| `AutoNodeSeat` | 计算并保留（供官方 tool 行使用） |
+| `AutoNodeSeat` | 计算并保留（经 `DisclosureResetContext` 提供） |
 | 官方 tool-call 行（`ui-tool`） | ✅ 消费 —— 那些行不在本插件的接管范围内 |
-| `AutoAssistantNodeView` → `AutoReasoningRow` | ❌ **不消费** |
+| `AutoAssistantNodeView` → `AutoReasoningRow` | ✅ 消费（`useDisclosureResetVersion()`） |
+| `useAutoToolDisclosure` | ✅ 消费（`useDisclosureResetVersion()`） |
 
-**实际后果**：手动展开的**已结算**思考行，在整轮被 `processHidden` 隐藏再显示后，
-不会像官方那样回到折叠，而是保持展开。
+**接入方式**：`AutoNodeSeat` 用 `DisclosureResetContext.Provider` 把已有的
+`disclosureReset`（`SnapshotStore<number>`）包在 `renderSlot` 外；两条内层链路
+通过 `useDisclosureResetVersion()` 订阅，并作为第二个参数传给
+`useAutoDisclosure(autoOpen, resetVersion)`。版本变化清空**所有**人工覆盖
+（手动展开与手动收起，不区分来源），随后按**当前** `autoOpen` 重新派生。
 
-**这是有意的差异，不是遗漏**。理由：
+> **与官方 `useDisclosure` 的一处有意差异**：官方 reset 是强制折叠（直接
+> `expanded = false`），本插件只清除人工覆盖、再按当前自动状态派生。当前轮
+> 的行若仍处于自动展开窗口，它会保持展开，直到自动判据把它收起——因此
+> 「整轮折叠再展开」后两边的**可见时间点**可能不同。共同点是人工覆盖被
+> 清除、内层行不再与自动策略分叉。
 
-- 官方的 `disclosureReset` 是给"临时展开"兜底的——它没有自动展开概念，手动展开
-  的状态在上下文消失后应该复位；
-- 本插件 `useAutoDisclosure` 的语义是"用户覆盖持续到自动状态改变"，用户显式展开
-  的内容不应因为整轮折叠而丢失；
-- 组件的挂载身份本身提供了一层边界：切换会话再回来，组件重挂载，覆盖自然失效。
+**为什么这不是可选启发式**：官方 reset 的语义就是"临时展开的上下文消失后
+复位"。保留本插件原有的"手动覆盖持续到自动状态改变"会在整轮折叠再展开时
+与官方行为分叉；用户已选择官方语义。
 
-若将来要与官方完全一致，做法是把 `disclosureReset` 的值作为 `useAutoDisclosure`
-的额外丢弃条件（`autoOpen` 之外再加一个 `resetKey`）。
-
-> **旧版本本节曾称"两套机制互为冗余"，那是错的**——冗余需要两套都生效，而这条
-> 链路上的 reset 没有任何消费者。审计（2026-10-22）确认了这一点。
+> **旧版本本节曾称"这是有意的差异，不是遗漏"**，那是错的——当时的实现让
+> 内层行完全不消费 `disclosureReset`，与官方行为不一致。2026-11-11 的审查
+> 将其确认为 I-02 并修复。
 
 ---
 
@@ -479,44 +493,71 @@ ChatNodeSeat → AssistantNodeView(props.useDisclosure) → AssistantMarkdown
 ### 6.1 包裹工具
 
 ```ts
-/** 一次成功包裹的记录，用于还原。 */
-interface WrapRecord {
-  readonly entry: StoredEntry
-  readonly inner: unknown
-  readonly outer: unknown
+/** 一条 entry 上的活跃 owner 记录（栈，末尾为当前 owner）。 */
+interface OwnerRecord {
+  /** 登记时 entry 上生效的包裹组件，即下面的回退边界。 */
+  readonly wrapper: unknown
+  /** 它最终要还原成的官方组件。 */
+  readonly original: unknown
 }
 
 /**
  * 在目标 slot 的指定 key 上原地替换 component。
- * @param ctx 客户端 context
- * @param slotKey slot 名
- * @param entryKey keyed slot 的 key；single slot 传 undefined
+ * @param entries 当前 slot 的全部注册项（`ctx.slots.entries(slot)`）
+ * @param target slot 名 + keyed slot 的 key（single slot 省略 key）
  * @param make 包装器工厂
+ * @param tag 日志前缀
  */
-function wrapComponent(
-  ctx: ClientContext,
-  slotKey: string,
-  entryKey: string | undefined,
-  make: (inner: ComponentType<any>) => ComponentType<any>,
+function wrapEntry(
+  entries: readonly StoredEntryLike[],
+  target: WrapTarget,
+  make: (inner: never) => unknown,
+  tag: string,
 ): () => void
 ```
 
 实现要点：
 
-1. **查找**：`ctx.slots.entries(slotKey).find(e => entryKey === undefined || e.options.key === entryKey)`
-2. **幂等**：`WeakSet` 记录已包裹的 `inner`，避免重复包裹
-3. **时机**：立即尝试一次 + 订阅 `ctx.on('slots/changed')` 重试
-4. **还原**：返回 disposer，在 `entry.component === outer` 时恢复 `inner`
+1. **查找**：`entries.find(e => target.key === undefined || e.options.key === target.key)`
+2. **幂等 / 接管**：`WeakMap<包裹组件, 原始组件>` 记录「已包裹」；命中的调用
+   不再二次包裹，只登记新的 owner 记录（接管所有权）。
+3. **注册（含回退边界）**：`make(inner)` 得到插件 `outer` 后，再套一层一次性
+   回退边界 `withInnerFallback(inner, outer)`；**写入 `entry.component` 的是这个
+   边界**，不是裸 `outer`。`make` 与边界构造都在 `try/catch` 内——任一抛错都降级
+   为 `NOOP`（该点位不生效），绝不让异常打穿整个插件激活。
+4. **写入**：赋值后**读回**确认（冻结 entry 在严格模式抛错、非严格模式静默丢弃）。
+5. **时机**：立即尝试一次 + 订阅 `ctx.on('slots/changed')` 重试。
+6. **还原**：owner 栈末尾的 owner 释放时，回退到前一个活跃 owner 的包裹组件；
+   没有活跃 owner 时才恢复官方 `inner`。`entry.component` 已被第三方改写时保留
+   第三方写入。
 
 ### 6.2 包裹顺序
 
+`src/client/index.ts` 只调用一次 `installWrappers(client, WRAPPER_COMPONENTS)`；后者在
+一次 `sync()` 里按 flow → assistant-step → tool-call 三个目标分别调用 `wrapEntry`：
+
 ```
-apply(ctx)
-  ├─ ctx.effect(() => wrapComponent(ctx, 'conversation.chat.flow', undefined, makeAutoFlow))
-  └─ ctx.effect(() => wrapComponent(ctx, 'conversation.chat.node', 'assistant-step', makeAutoAssistant))
+installWrappers(ctx, { flow, assistant, tool })
+  ├─ wrapEntry(entries, { slot: 'conversation.chat.flow' }, () => flow, tag)
+  ├─ wrapEntry(entries, { slot: 'conversation.chat.node', key: 'assistant-step' }, () => assistant, tag)
+  └─ wrapEntry(entries, { slot: 'conversation.chat.node', key: 'tool-call' }, tool, tag)
 ```
 
-两者独立，顺序无关。但**必须在官方 entry 已注册后执行**——通过 `slots/changed` 重试覆盖。
+- 三个目标独立，顺序无关。每次 `sync()` 都重新读取 `ctx.slots.entries(...)`——entry
+  数组会在注册变化时被替换，不能缓存。
+- 必须在官方 entry 已注册后执行：`installWrappers` 立即尝试一次，并订阅
+  `ctx.on('slots/changed')` 重试。条目被重建（新对象、组件回到官方实现）时，
+  `installed` 记录先释放旧闭包再重新包裹；`tool-call` 每次 `sync` 都会重试，日志
+  标志只控制「生效报告打印一次」，不得反过来压掉重试。
+- 每次 `wrapEntry` 写入 `entry.component` 的是
+  `withInnerFallback(inner, outer)`——官方 Inner 的**一次性回退边界**，不是裸
+  `outer`。`make` 与边界构造都在 `try/catch` 内，任一抛错都降级为 `NOOP`（只让该
+  点位不生效，绝不打穿插件激活）。所有权记录（`OwnerRecord.wrapper`）看到的是
+  这个边界，接管与还原语义因此保持一致。
+- 所有权按 **entry 对象身份** 维护 `ownerStacks`（entry → owner 栈，末尾为当前
+  owner）：新实例接管既有包裹时不二次包裹，只登记新的 owner 记录；旧实例的异步
+  销毁晚到时只移除自己的记录，不会撤掉仍活跃的包裹。只有最后一个 owner 离开才
+  恢复官方 Inner；`entry.component` 已被第三方改写时保留第三方写入。
 
 ### 6.3 未公开 API 的防御
 
@@ -524,8 +565,10 @@ apply(ctx)
 |---|---|
 | entry 不存在 | 静默返回 NOOP，不抛错 |
 | `entry.component` 非函数 | 跳过并 `console.warn` |
-| 已被他人包裹 | `WeakSet` 检测，避免二次包裹 |
+| 已被他人包裹 | `WeakMap` 记录已包裹组件，接管所有权而不是二次包裹 |
 | 上游冻结 entry | `try/catch` 包裹赋值，失败则 `console.error` 并降级为不生效 |
+| 回退边界构造抛错 | `try/catch` 内返回 `NOOP`，只让该点位不生效（不带崩插件激活） |
+| 插件渲染抛错 | 最外层 latch 错误边界用**原始 props** 回退官方 Inner；回退再失败向上抛给官方 Slot 边界，不重试 |
 
 **降级策略**：包裹失败时插件不生效，但**不影响 DSH 正常运行**。这比抛错让整个 slot 崩溃要好。
 
@@ -664,9 +707,14 @@ import type {
 | 失败点 | 降级行为 |
 |---|---|
 | 包裹失败 | 插件不生效，DSH 正常运行 |
+| 插件包裹层渲染抛错 | 最外层 latch 边界用**原始 props** 回退官方 Inner；回退的 Inner 再次失败时错误继续抛给官方 Slot 边界，不重试、不循环 |
 | `useAutoDisclosure` 抛错 | 该组件边界捕获，渲染空（slot 机制自带） |
 | `renderSlot` 调用失败 | 不调用即降级为纯文本（不应发生） |
 | locale 缺失 | `t` 返回 key 本身 |
+
+**I-06（上游限制，未修）**：上游只有私有 `markDirty` 能递增 `SlotRecord.version`。
+本插件不新增上游 API，也不用更深的私有记录 hack 代替；已挂载 Outlet 的即时重读
+依赖上游的正式通知能力。此处只记录限制，不声称已提供即时通知。
 
 ### 10.2 不可降级
 
@@ -722,13 +770,23 @@ useEffect(() => {
 }, [open, grouped, initialize])
 ```
 
-### 11.4 包裹幂等
+### 11.4 包裹幂等与所有权
 
 ```ts
-const wrapped = new WeakSet<object>()
-if (wrapped.has(entry.component)) return NOOP
-wrapped.add(outer)
-entry.component = outer
+// 已经是本插件的包裹：接管所有权，不二次包裹。
+if (wrappedComponents.has(entry.component)) {
+  const record = { wrapper: entry.component, original: wrappedComponents.get(entry.component) }
+  pushOwner(entry, record)
+  return () => releaseOwner(entry, record, target, tag)
+}
+
+// 首次安装：写入回退边界（不是裸 outer），读回确认后才登记所有权。
+const boundary = withInnerFallback(inner, outer)
+if (!assignComponent(entry, boundary, target, tag, '包裹')) return NOOP
+wrappedComponents.set(boundary, inner)
+const record = { wrapper: boundary, original: inner }
+pushOwner(entry, record)
+return () => releaseOwner(entry, record, target, tag)
 ```
 
 ---
@@ -739,8 +797,8 @@ entry.component = outer
 
 | 步骤 | 内容 | 验证 |
 |---|---|---|
-| 1 | `useAutoDisclosure` + 单元测试 | U-1~U-6 |
-| 2 | `wrapComponent` 工具 | 包裹后渲染不变 |
+| 1 | `useAutoDisclosure` + 单元测试 | U-1~U-6、R-1~R-7 |
+| 2 | `wrapEntry` / `installWrappers` 工具 | 包裹后渲染不变 |
 | 3 | `AutoFlow`（pass-through） | 页面正常 |
 | 4 | `AutoNodeSeat`（pass-through） | 页面正常 |
 | 5 | `AutoGroupSeat`（pass-through） | 页面正常 |
@@ -770,5 +828,6 @@ entry.component = outer
 | `assistant/AutoReasoningRow.tsx` | `chat/ReasoningRow.tsx` | disclosure 替换 |
 | `assistant/markdown-labels.ts` | `markdown-labels.ts` | 逐字克隆 |
 | `auto-disclosure.ts` | — | 全新 |
+| `disclosure-reset-context.ts` | — | 全新 |
 | `group-open-context.ts` | — | 全新 |
 | `wrap.ts` | — | 全新 |

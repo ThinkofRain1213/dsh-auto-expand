@@ -152,3 +152,49 @@ test('setOpen 与 autoOpen 相同也记录用户接管', (t) => {
   assert.equal(row.value.open, true)
   assert.equal(row.value.following, false)
 })
+
+test('resetVersion 不变时人工覆盖持续生效', (t) => {
+  const row = mountDisclosure(t, { autoOpen: true, resetVersion: 3 })
+  row.setOpen(false)
+  row.render({ autoOpen: true, resetVersion: 3 })
+  assert.equal(row.value.open, false, '版本未变不得清空覆盖')
+  assert.equal(row.value.following, false)
+})
+
+test('autoOpen 与 resetVersion 同时变化时按新自动状态派生', (t) => {
+  const row = mountDisclosure(t, { autoOpen: true, resetVersion: 0 })
+  row.setOpen(false)
+  row.render({ autoOpen: false, resetVersion: 1 })
+  assert.equal(row.value.open, false)
+  assert.equal(row.value.following, true)
+})
+
+test('重置前捕获的 setOpen 回调在重置后仍可用（引用稳定）', (t) => {
+  const row = mountDisclosure(t, { autoOpen: true, resetVersion: 0 })
+  const staleSetOpen = row.value.setOpen
+  row.setOpen(false)
+  row.render({ autoOpen: true, resetVersion: 1 })
+  assert.equal(row.value.following, true)
+  // 重置前捕获的旧回调必须仍能写入覆盖（useCallback 无依赖，引用稳定）。
+  act(() => { staleSetOpen(false) })
+  assert.equal(row.value.open, false)
+  assert.equal(row.value.following, false)
+})
+
+test('无覆盖时 resetVersion 变化不产生可见差异', (t) => {
+  const row = mountDisclosure(t, { autoOpen: false, resetVersion: 0 })
+  assert.equal(row.value.open, false)
+  row.render({ autoOpen: false, resetVersion: 7 })
+  assert.equal(row.value.open, false)
+  assert.equal(row.value.following, true)
+})
+
+test('resetVersion 从非零初值开始也能正确比较', (t) => {
+  const row = mountDisclosure(t, { autoOpen: true, resetVersion: 5 })
+  row.setOpen(false)
+  row.render({ autoOpen: true, resetVersion: 5 })
+  assert.equal(row.value.open, false, '版本不变时保持覆盖')
+  row.render({ autoOpen: true, resetVersion: 6 })
+  assert.equal(row.value.open, true, '版本变化时清除覆盖')
+  assert.equal(row.value.following, true)
+})

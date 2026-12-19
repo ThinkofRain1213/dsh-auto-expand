@@ -35,6 +35,24 @@
  * 调用它的那一行的任何数据。context 是在不克隆官方组件的前提下，把这些
  * 节点级信号送到每一行 hook 里的唯一通道。
  *
+ * ## 稳定坐标：`location` 优先，不用渲染期 ref
+ *
+ * `step` 由 `stepOfNode(node)` 派生：节点的 `location`（`kind === 'step'`）
+ * 优先，其次回退 `data.root.step`，两者都没有时保持**未知**（`undefined`）。
+ *
+ * 早先的实现用 `useStableToolStep` 在**渲染期写 ref**，把 `start` 阶段的
+ * step 记下来给 `result` 阶段用。那样有两个问题：
+ *
+ * | 问题 | 后果 |
+ * |---|---|
+ * | 渲染期写 ref 违反 React 的纯渲染约定 | 并发渲染 / 严格模式下不可预测 |
+ * | ref 只在同一实例里活着 | 卸载重挂载（分页、虚拟滚动、整轮折叠再展开）后归零 |
+ *
+ * 归零后的 `0` 会被判成「非最新一批」而**误收起**，且所有行都变 0 时又会
+ * 「全部展开」——正是真机上看到的诡异跳变。`location` 是引擎按事件在 Session
+ * 层级里的位置解析出来的，`result` 事件仍落在所属 step 里，因此全阶段、
+ * 跨重挂载都稳定（见 `collapse-timing.ts` 的 `stepOfNode`）。
+ *
  * ## P9：覆盖 `inspectCall`（第二个被覆盖的 prop）
  *
  * 官方工具行的「查看」按钮由 `inspect !== undefined` 一个信号决定，而 `inspect`
@@ -43,10 +61,16 @@
  * `QuestionToolRow` / `bash-sample`）、`ToolDetails` 给按钮让位的 88px 内边距、
  * 以及按钮预留的那一行高度会**一起**消失——不改 CSS，不克隆 `ToolRow`。
  *
+ * ⚠️ 上游的「查看」按钮只出现在**展开内容**分支里
+ * （`ui-tool/src/client/tool/components/ToolRow.tsx:357-368`：按钮位于
+ * `open ? (…) : undefined` 的展开臂内部），收起时它本就不渲染。因此
+ * 「收起后交回官方 `inspectCall`」不会凭空多出按钮——这是 M-3 驳回
+ * per-row expanded 的依据。判据（`inspect-button-scope.ts`）保持现状。
+ *
  * 判据见 `../inspect-button-scope.ts`。
  */
-import { useContext, useMemo, useRef, type ComponentType } from 'react'
-import { toolStarted } from '../collapse-timing.ts'
+import { useContext, useMemo, type ComponentType } from 'react'
+import { stepOfNode, toolStarted } from '../collapse-timing.ts'
 import { inspectCallFor } from '../inspect-button-scope.ts'
 import { GroupOpenContext } from '../group-open-context.ts'
 import { useAutoExpandSettings } from '../settings.ts'
@@ -64,42 +88,11 @@ type ToolTreePassthroughProps = Record<string, unknown>
 
 /** 包裹层能从 `props.node` 读到的部分（只声明用到的字段）。 */
 interface ToolCallNodeShape {
+  readonly kind: string
   readonly anchorSeq: number
-  readonly data: { readonly root: { readonly step?: number } }
-}
-
-/**
- * 读取工具节点当前的 `step`，并在 `result` 阶段沿用 `start` 阶段记下的值。
- *
- * ## 为什么需要记住
- *
- * 上游的 `ToolResultNode`（`ui-conversation/src/client/contract/records.ts:161-183`）
- * **不继承 `ToolCallHead`，因此根本没有 `step` 字段**——只有 `seq` / `time`。
- *
- * 后果是工具一进入 `result` 阶段，`root.step` 就变成 `undefined`。若把它当作 0，
- * 判据会立刻认为这一行「已被更新的节点取代」，于是：
- *
- * | 时刻 | 错误表现 |
- * |---|---|
- * | A 完成 | A 的 step 变 0 → 被判非最新 → **错误收起** |
- * | 全部完成 | 所有 step 都是 0，最新也是 0 → `0 >= 0` → **反而全部展开** |
- * | 下一段思考出现 | 全部 0 < 新 step → **全部收起** |
- *
- * 这三条正是真机上看到的「诡异跳变」。本 hook 把 `start` 阶段的 step 留在 ref 里，
- * `result` 阶段照用，于是同一节点的 step 在整个生命周期内保持稳定。
- *
- * ## 为什么 ref 安全
- *
- * 同一个 `tool-call` 节点在 `start → result` 之间**复用同一个组件实例**
- * （keyed slot 的 key 不变），所以 ref 活着。若节点被卸载重建（分页/滚动），
- * ref 归零——此时退化为 0，属于「拿不到信息」的保守一侧。
- * @param liveStep - 当前渲染读到的 `root.step`（`result` 阶段为 undefined）。
- * @returns 稳定的 step。
- */
-function useStableToolStep(liveStep: number | undefined): number {
-  const remembered = useRef(0)
-  if (typeof liveStep === 'number') remembered.current = liveStep
-  return remembered.current
+  /** 引擎给的 Session 层级位置；`kind === 'step'` 时含批次坐标。 */
+  readonly location?: unknown
+  readonly data: { readonly root: unknown }
 }
 
 /**
@@ -122,11 +115,12 @@ export function makeAutoToolCallTree(inner: ComponentType<never>): ComponentType
     const node = props.node as ToolCallNodeShape | undefined
     const root = node?.data.root
     // `'kind' in root` 就是官方 `ToolCallTree.tsx:11` 判定 `result` 阶段的方式。
-    const done = root !== undefined && 'kind' in root
-    // `preparing` 阶段参数还在流式、尚未派发执行 → 不算「已开始」。
+    const done = root !== null && typeof root === 'object' && 'kind' in root
+    // `preparing` 阶段参数还在流式、尚未派发执行 → 不算「已开始」；未知 phase 同理。
     const started = toolStarted(root)
-    // `result` 阶段的上游节点没有 step，用 ref 沿用 `start` 阶段的值（见 useStableToolStep）。
-    const step = useStableToolStep(root?.step)
+    // `step` 从节点派生：`location` 优先（result 阶段仍稳定），其次 `root.step`，
+    // 都没有时保持未知（不写 0）。见 `stepOfNode` 与文件头「稳定坐标」。
+    const step = stepOfNode(node)
     // anchorSeq 是节点自带的，全阶段稳定（不随 start/result 变化）。
     const anchorSeq = node?.anchorSeq ?? 0
     const state = useMemo<ToolRowState>(

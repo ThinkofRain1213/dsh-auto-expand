@@ -29,6 +29,12 @@
  * | `isLatestNode` | `ToolRowContext.anchorSeq` vs `GroupOpenContext.latestStartedAnchorSeq`，且本行 `started` 为真 |
  * | `timing` | `settings.toolCollapseTiming` |
  *
+ * ## 外层 Turn 的 reset
+ *
+ * 本 hook 还订阅 `DisclosureResetContext`（`AutoNodeSeat` 的官方
+ * `disclosureReset`）。整轮被隐藏再显示时，外层版本递增，人工覆盖被清除并
+ * 按当前自动状态重新派生——与官方 `useDisclosure` 的 reset 语义一致。
+ *
  * ## 引用稳定性（关键）
  *
  * 官方 `ToolCall` 把 `useDisclosure` 列入 `useMemo` 的依赖
@@ -39,6 +45,7 @@
 import { useContext } from 'react'
 import type { UseDisclosure } from '../contract/slots.ts'
 import { useRegisteredAutoDisclosure } from '../manual-row-registry.ts'
+import { useDisclosureResetVersion } from '../disclosure-reset-context.ts'
 import { useAutoExpandSettings } from '../settings.ts'
 import { GroupOpenContext } from '../group-open-context.ts'
 import { toolRowAutoOpen } from './tool-auto-open.ts'
@@ -55,6 +62,9 @@ export function useAutoToolDisclosure(): ReturnType<UseDisclosure> {
   const settings = useAutoExpandSettings()
   const group = useContext(GroupOpenContext)
   const row = useContext(ToolRowContext)
+  // 外层 Turn 的官方 disclosure reset 版本：整轮被隐藏再显示时清空人工覆盖，
+  // 与官方 `useDisclosure` 的行为保持一致（见 `disclosure-reset-context.ts`）。
+  const resetVersion = useDisclosureResetVersion()
   // 判据抽在 `toolRowAutoOpen` 里：包裹层（决定「查看」按钮是否隐藏）
   // 调用的也是同一个函数，两处不可能算出不同结论。
   const { open, setOpen, toggle } = useRegisteredAutoDisclosure(toolRowAutoOpen({
@@ -69,6 +79,6 @@ export function useAutoToolDisclosure(): ReturnType<UseDisclosure> {
     toolAutoExpand: settings.toolAutoExpand,
     groupOpen: group.open,
     groupAuto: group.auto,
-  }))
+  }), resetVersion)
   return { expanded: open, setExpanded: setOpen, toggle }
 }

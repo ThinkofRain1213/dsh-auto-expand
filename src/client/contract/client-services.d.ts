@@ -14,19 +14,32 @@
  *
  * ## 为什么手写而不安装对应包
  *
- * `@deepseek-ai/dsh-client-ui-settings`（`configForms`）与
- * `@deepseek-ai/dsh-client-ui-plugin-manager`（`plugins.bundle.config` 槽位）
- * 的依赖树很大，而本插件只用到一个 `get()` 和一个槽位类型。
+ * `@deepseek-ai/dsh-client-ui-settings`（`configForms`）的依赖树很大，而本
+ * 插件只用到一个 `get()`。设置表单类型与 `LocaleService.register(ns, dicts)`
+ * 都只镜像本插件实际消费的成员，避免把整棵客户端依赖树带进类型检查。
  *
- * **维护要点**：权威定义位置
- *  - `ui-settings/src/client/config-form.ts`（`ConfigForms.get`）
- *  - `ui-plugin-manager/src/client/slot-contract.ts`（`plugins.bundle.config`）
+ * **维护要点**：权威定义位置（与 `scripts/upstream-manifest.mjs` 的
+ * `client-services.d.ts` 条目一一对应）
+ *  - `ui-settings/src/client/config-form-types.ts`（`ConfigFormSnapshot` /
+ *    `ConfigForm`）
+ *  - `ui-settings/src/client/config-form.ts`（`ConfigForms` 服务）
+ *  - `locale/src/client/index.ts`（`LocaleRuntime.register` 的 `(ns, dicts)`
+ *    重载）
+ *
+ * 本文件**没有**镜像 `ui-plugin-manager` 的 `slot-contract.ts`：槽位契约由
+ * `slot-declarations.ts` 另行登记。
  */
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 
-/** 表单快照里本插件关心的部分（只取 `value`，其余字段不使用）。 */
+/**
+ * 表单快照里本插件关心的部分（只取 `value`，其余字段不使用）。
+ *
+ * `value` 是 `Partial<T>`：Host 设置文档可能只包含用户改过的字段，
+ * 缺省字段由 `settings.ts` 的 `read()` 逐字段回落到默认值。把它声明成完整
+ * `T` 会让「字段缺失」在类型上不可见。
+ */
 export interface ConfigFormSnapshot<T> {
-  readonly value?: T | undefined
+  readonly value?: Partial<T> | undefined
 }
 
 /**
@@ -53,6 +66,10 @@ export interface ConfigForm<T> {
 export interface ConfigFormsService {
   /**
    * 取得某个 Host 插件 entry 的表单。
+   *
+   * 返回**真实设置泛型**（`AutoExpandSettings` 等），而不是
+   * `Record<string, boolean>` 或本地复制的结构契约：字段名写错时由类型系统
+   * 直接报错，而不是运行时被静默忽略。
    * @param entryId - Host 插件 entry id（= 本插件 patch 里的 `id`）。
    * @returns 该 entry 的表单。
    */
@@ -71,6 +88,19 @@ export interface LocaleService {
 }
 
 /**
+ * 本插件通过可选注入使用的服务，**按依赖名**索引。
+ *
+ * 这张映射是 `inject` 泛型的唯一事实来源：`ctx.inject(['configForms'], cb)`
+ * 里的 `scope` 由依赖名自动收窄成 `AutoExpandClientContext & Pick<…, 'configForms'>`。
+ * 这样调用点既不需要 `as unknown as` 双重断言，也不会出现「声明了 A、实际
+ * 注入了 B」的漂移。
+ */
+export interface AutoExpandServices {
+  readonly configForms: ConfigFormsService
+  readonly locale: LocaleService
+}
+
+/**
  * 本插件实际使用的客户端 context 形状。
  *
  * 把动态代理提供的成员显式列出来，供 `apply(ctx as AutoExpandClientContext)`
@@ -85,10 +115,17 @@ export interface AutoExpandClientContext {
    *
    * 这是 `ctx.plugin({ inject, apply })` 的简写。相比 `ctx.get()` 判空，
    * 它没有启动顺序竞态：服务晚到也会补上。
+   *
+   * `Name` 由 `deps` 的**依赖名**推断，回调作用域据此自动获得对应服务成员
+   * （见 {@link AutoExpandServices}）。因此调用点不需要、也不允许用
+   * `as unknown as` 把作用域再收窄一次。
    * @param deps - 必须就绪的服务名。
    * @param callback - 就绪后执行的插件体。
    */
-  inject(deps: readonly string[], callback: (scope: AutoExpandClientContext) => void): unknown
+  inject<Name extends keyof AutoExpandServices>(
+    deps: readonly Name[],
+    callback: (scope: AutoExpandClientContext & Pick<AutoExpandServices, Name>) => void,
+  ): unknown
   /** 注册一个由本插件 fiber 拥有的副作用，返回其 disposer。 */
   effect(callback: () => () => void, label?: string): () => void
   /** 订阅 context 事件（如 `slots/changed`）。 */
@@ -99,14 +136,4 @@ export interface AutoExpandClientContext {
     inject(key: string, callback: () => () => void): () => void
     register(options: Record<string, unknown>, component: unknown): () => void
   }
-}
-
-/**
- * 设置页作用域：`ctx.inject(['locale', 'configForms'], ...)` 的回调参数。
- *
- * 两个服务在回调里必然存在（否则回调不会执行），因此这里声明为非可选。
- */
-export interface AutoExpandSettingsContext extends AutoExpandClientContext {
-  readonly locale: LocaleService
-  readonly configForms: ConfigFormsService
 }

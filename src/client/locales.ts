@@ -112,12 +112,15 @@ export const zh = {
   heightPercentTooSmall: '高度过小，内容几乎不可见',
   heightPercentNotNumber: '请填数字',
   heightPercentNegative: '请填非负数',
+  // 1e308 是**有限数**，但派生乘法会溢出成 Infinity（无效 CSS）。
+  // 说「请填数字」是错的，必须单独说「过大」。
+  heightPercentTooLarge: '数值过大，无法生成有效高度',
   heightOverridden: '已覆盖',
   heightReset: '恢复默认',
   // 三档应用范围取代旧的「历史轮次也应用」布尔。选项顺序由
   // `GROUP_HEIGHT_MODES` 决定，这里只给标签；中文名与设计文档 §4 逐字一致。
   heightModeTitle: '自定义高度应用范围',
-  heightModeDesc: '自定义高度应用到哪些操作组；高度值由上方两项决定。',
+  heightModeDesc: '自定义高度应用到哪些操作组；高度值由下方两项决定。',
   heightModeOff: '关闭自定义高度',
   heightModeAutoExpand: '仅自动展开',
   heightModeAll: '全部应用',
@@ -126,6 +129,9 @@ export const zh = {
   // 同一句「不生效」会让第二种场景的用户找不到原因。
   gatedByHeightModeOff: '「自定义高度应用范围」为「关闭自定义高度」，高度值不生效',
   gatedByHeightModeAutoExpand: '「自动展开操作组」已关闭，范围「仅自动展开」没有生效窗口，高度值暂不生效',
+  // 卡片级保存失败提示。写入是**立即生效**的：Host 拒绝或传输异常时没有
+  // 官方表单的「保存」按钮可以重试，只能在这里说明「这次修改没有落地」。
+  saveFailed: '设置未能保存，请重试',
   groupWorkGroup: '操作组',
   groupReasoning: '思考',
   groupTool: '工具',
@@ -183,21 +189,23 @@ export const en = {
   heightPercentTooSmall: 'Too small — content is barely visible',
   heightPercentNotNumber: 'Enter a number',
   heightPercentNegative: 'Enter a non-negative number',
+  heightPercentTooLarge: 'Too large to produce a valid height',
   heightOverridden: 'Overridden',
   heightReset: 'Reset',
   heightModeTitle: 'Custom height scope',
-  heightModeDesc: 'Which process groups use the custom height; the values above decide the height itself.',
+  heightModeDesc: 'Which process groups use the custom height; the values below decide the height itself.',
   heightModeOff: 'Turn off custom height',
   heightModeAutoExpand: 'Auto-expanded only',
   heightModeAll: 'All groups',
   gatedByHeightUnlimited: '"No height limit" is on, so the percentage has no effect',
   gatedByHeightModeOff: 'Custom height scope is "Turn off custom height", so the height values have no effect',
   gatedByHeightModeAutoExpand: '"Auto-expand process groups" is off, so the "Auto-expanded only" scope has no window and the height values have no effect yet',
+  saveFailed: 'The setting could not be saved; try again',
   groupWorkGroup: 'Process group',
   groupReasoning: 'Reasoning',
   groupTool: 'Tools',
   groupHeight: 'Height',
-} as const
+} as const satisfies Record<SettingsKey, string>
 
 /** 本命名空间的文案键。 */
 export type SettingsKey = keyof typeof zh

@@ -18,7 +18,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
 import {
-  COLLAPSE_TIMINGS, autoOpenFor, isLatestAnchor, isLatestStep, startedAnchorOfNode, stepOfNode, toolStarted,
+  COLLAPSE_TIMINGS, autoOpenFor, isLatestAnchor, isLatestStep, latestStartedAnchorOf, latestStepOf,
+  startedAnchorOfNode, stepOfNode, toolStarted,
 } from '../src/client/collapse-timing.ts'
 
 /**
@@ -39,6 +40,13 @@ function input(timing, done, isLatestBatch, enabled, isLatestNode) {
 test('isLatestStep：拿不到最新值（undefined）时视为最新', () => {
   // 保守选择：信息缺失时保持展开，而不是错误地收起。
   assert.equal(isLatestStep(42, undefined), true)
+})
+
+test('isLatestStep：本行坐标未知（undefined）时同样 fail-open', () => {
+  // 工具行在 result 阶段若既没有 location、也没有 start 字段，本行的 step
+  // 就是未知的。此时必须保持展开（宁可多展开），不能被当成 0 而误收起。
+  assert.equal(isLatestStep(undefined, 5), true)
+  assert.equal(isLatestStep(undefined, undefined), true)
 })
 
 test('isLatestStep：等于 / 大于为真，小于为假', () => {
@@ -118,6 +126,65 @@ test('stepOfNode：不适用或缺失时返回 undefined', () => {
   assert.equal(stepOfNode({ kind: 'assistant-step', data: { step: '5' } }), undefined)
 })
 
+// ── stepOfNode：location 优先（result / 重挂载的稳定坐标）────────────────
+//
+// `ToolResultNode` 没有 `step` 字段（`records.ts:161-183`），所以工具一进入
+// `result` 阶段，`data.root.step` 就消失。节点的 `location` 是上游引擎给的
+// **稳定**坐标：`tool/result` 事件落在它所属的 step 里，`location.kind` 仍是
+// `'step'`，`location.step.step` 与 `start` 阶段的 step 相同。因此读取顺序必须
+// 是「location → start 字段 → 未知」，而不是靠渲染期 ref 记忆——ref 在
+// 卸载/重挂载后归零，会把坐标写坏成 0。
+
+test('stepOfNode：location.kind === step 优先于 start 字段', () => {
+  assert.equal(stepOfNode({
+    kind: 'tool-call',
+    location: { kind: 'step', turn: { turn: 1 }, step: { step: 8 } },
+    data: { root: { phase: 'start', step: 9 } },
+  }), 8, 'location 是引擎给的稳定坐标，应压过 start 字段')
+})
+
+test('stepOfNode：result 阶段从 location 恢复坐标（不再丢失）', () => {
+  // 复刻真机 remount 场景：result 节点没有 step 字段，只剩 location。
+  assert.equal(stepOfNode({
+    kind: 'tool-call',
+    anchorSeq: 10773,
+    location: { kind: 'step', turn: { turn: 1 }, step: { step: 5 } },
+    data: { root: { kind: 'tool-result', seq: 9 } },
+  }), 5)
+})
+
+test('stepOfNode：location 不是 step 时回退到 start 字段', () => {
+  // turn / unresolved / 缺失的 location 都没有批次坐标，此时才回退。
+  for (const location of [undefined, null, { kind: 'turn', turn: { turn: 1 } }, { kind: 'unresolved' }]) {
+    assert.equal(stepOfNode({
+      kind: 'tool-call', location, data: { root: { phase: 'start', step: 9 } },
+    }), 9, `location=${JSON.stringify(location)} 时应回退到 start 字段`)
+  }
+})
+
+test('stepOfNode：location 结构不完整时按未知处理，不抛错', () => {
+  // 缺 step 子对象 → 继续回退。
+  assert.equal(stepOfNode({
+    kind: 'tool-call', location: { kind: 'step' }, data: { root: { phase: 'start', step: 3 } },
+  }), 3)
+  // step 子对象的 step 不是数字 → 回退。
+  assert.equal(stepOfNode({
+    kind: 'tool-call', location: { kind: 'step', step: { step: '8' } }, data: { root: { phase: 'start', step: 3 } },
+  }), 3)
+  // 全部未知 → undefined（fail-open 由 isLatestStep 负责）。
+  assert.equal(stepOfNode({
+    kind: 'tool-call', location: { kind: 'step', step: null }, data: { root: { kind: 'tool-result' } },
+  }), undefined)
+})
+
+test('stepOfNode：assistant-step 同样从 location 取（与 data.step 同值）', () => {
+  assert.equal(stepOfNode({
+    kind: 'assistant-step',
+    location: { kind: 'step', turn: { turn: 1 }, step: { step: 7 } },
+    data: { step: 7 },
+  }), 7)
+})
+
 // ── toolStarted / startedAnchorOfNode（操作坐标的「已开始」过滤）──────────
 
 test('toolStarted：preparing 未开始，start / result 已开始', () => {
@@ -126,6 +193,18 @@ test('toolStarted：preparing 未开始，start / result 已开始', () => {
   assert.equal(toolStarted({ kind: 'tool-result' }), true)
   assert.equal(toolStarted(undefined), false)
   assert.equal(toolStarted(null), false)
+})
+
+test('toolStarted：未知 / 缺失 phase 不得 fail-open 为已开始', () => {
+  // 旧实现是 `phase !== 'preparing'`：任何不认识的 phase（上游新增阶段、
+  // 字段缺失、损坏的存档）都会**直接算作已开始**，于是「未开始的行不展开」
+  // 这条门在未知阶段上失效。未知只能保守地算作「未开始」。
+  for (const root of [{}, { phase: undefined }, { phase: null }, { phase: 'running' },
+    { phase: 'preparing-unknown' }, { phase: 42 }]) {
+    assert.equal(toolStarted(root), false, `root=${JSON.stringify(root)} 必须算作未开始`)
+  }
+  // 合法的 result 节点仍按「已开始」处理（它确实执行过）。
+  assert.equal(toolStarted({ kind: 'tool-result' }), true)
 })
 
 test('startedAnchorOfNode：preparing 阶段返回 undefined（关键）', () => {
@@ -163,9 +242,22 @@ test('串行三条工具：只有最新一条「已开始」的操作展开（�
     { kind: 'tool-call', anchorSeq: 10777 },
     { kind: 'tool-call', anchorSeq: 10781 },
   ]
-  /** 按当前各工具的阶段算出「本组最新已开始的 anchorSeq」。 */
+  /**
+   * 按各工具的当前阶段算出「本组最新已开始的 anchorSeq」。
+   *
+   * `'result'` 表示已进入 `result` 阶段——它的根节点是 `ToolResultNode`
+   * （`{ kind: 'tool-result' }`，**没有 `phase` 字段**）。此前这里构造的是
+   * `{ phase: { kind: 'tool-result' } }`，那是一个**未知 phase**：旧实现
+   * `phase !== 'preparing'` 会把它当成已开始，于是这条回归测试实际上依赖了
+   * fail-open 的缺陷。未知 phase 现在必须算作未开始。
+   * @param {string[]} phases - 每条工具的阶段（`preparing` / `start` / `result`）。
+   * @returns {number | undefined} 最新已开始的操作坐标。
+   */
   const latestStarted = phases => tools
-    .map((tool, i) => startedAnchorOfNode({ ...tool, data: { root: { phase: phases[i] } } }))
+    .map((tool, i) => startedAnchorOfNode({
+      ...tool,
+      data: { root: phases[i] === 'result' ? { kind: 'tool-result' } : { phase: phases[i] } },
+    }))
     .filter(value => value !== undefined)
     .reduce((max, value) => max === undefined ? value : Math.max(max, value), undefined)
 
@@ -180,24 +272,24 @@ test('串行三条工具：只有最新一条「已开始」的操作展开（�
   assert.equal(isLatestAnchor(10777, runningA), true, 'B 尚未开始，但也不能因序号大就抢先')
 
   // 3）A 完成、B 未开始：最新已开始仍是 A → A 保持展开
-  const aDone = latestStarted([{ kind: 'tool-result' }, 'preparing', 'preparing'])
+  const aDone = latestStarted(['result', 'preparing', 'preparing'])
   assert.equal(aDone, 10773, 'A 仍是最新已开始的操作')
   assert.equal(isLatestAnchor(10773, aDone), true, 'A 完成但保持展开')
 
   // 4）B 开始：最新已开始 = B → A 收起、B 展开
-  const runningB = latestStarted([{ kind: 'tool-result' }, 'start', 'preparing'])
+  const runningB = latestStarted(['result', 'start', 'preparing'])
   assert.equal(runningB, 10777)
   assert.equal(isLatestAnchor(10773, runningB), false, 'A 收起')
   assert.equal(isLatestAnchor(10777, runningB), true, 'B 展开')
 
   // 5）C 开始：最新已开始 = C → B 收起、C 展开
-  const runningC = latestStarted([{ kind: 'tool-result' }, { kind: 'tool-result' }, 'start'])
+  const runningC = latestStarted(['result', 'result', 'start'])
   assert.equal(runningC, 10781)
   assert.equal(isLatestAnchor(10777, runningC), false, 'B 收起')
   assert.equal(isLatestAnchor(10781, runningC), true, 'C 展开')
 
   // 6）全部完成：C 仍是最新 → 只有 C 展开（不再「全部展开」）
-  const allDone = latestStarted([{ kind: 'tool-result' }, { kind: 'tool-result' }, { kind: 'tool-result' }])
+  const allDone = latestStarted(['result', 'result', 'result'])
   assert.equal(allDone, 10781)
   assert.deepEqual(
     tools.map(tool => isLatestAnchor(tool.anchorSeq, allDone)),
@@ -329,4 +421,95 @@ test('思考与工具共用同一份列表（不再是两份）', () => {
     '不得再出现思考专用的时机列表')
   assert.equal(/TOOL_COLLAPSE_TIMINGS/.test(source), false,
     '不得再出现工具专用的时机列表')
+})
+
+// ── 组级聚合：start → result 序列不得回退 ──────────────────────────────
+//
+// 组级两个坐标由 `AutoGroupSeat` 遍历成员算出。工具进入 `result` 阶段后
+// `data.root.step` 消失，若聚合只看 start 字段，`latestStep` 就会**回退**：
+//
+// | 时刻 | 成员 | 正确的 latestStep | 回退后的（错误）值 |
+// |---|---|---|---|
+// | A(step5) 已开始、B(step6) 执行中 | A start / B start | 6 | 6 |
+// | A 完成、B 完成（都进 result） | 两个 result 都没有 step | **6** | 5（A 回退） |
+//
+// 回退之后「下一批操作出现时」就会把 step5 的行误判成最新一批而保持展开。
+// 正确的恢复来源是成员的 `location`（见 `stepOfNode`），不是历史状态。
+
+/** 组内成员引用（只用到 `key`）。 */
+const MEMBERS = [{ key: 'A' }, { key: 'B' }]
+
+/**
+ * 用节点表构造 `latestStepOf` / `latestStartedAnchorOf` 的取节点函数。
+ * @param {Map<string, object>} nodes - key → Chat 节点。
+ * @returns {Function} 取节点函数。
+ */
+function nodeOf(nodes) {
+  return key => nodes.get(key)
+}
+
+test('latestStepOf：start→result 序列不回退（组级批次坐标）', () => {
+  const nodes = new Map([
+    ['A', {
+      kind: 'tool-call', anchorSeq: 10,
+      location: { kind: 'step', step: { step: 5 } }, data: { root: { phase: 'start', step: 5 } },
+    }],
+    ['B', {
+      kind: 'tool-call', anchorSeq: 11,
+      location: { kind: 'step', step: { step: 6 } }, data: { root: { phase: 'start', step: 6 } },
+    }],
+  ])
+  assert.equal(latestStepOf(MEMBERS, nodeOf(nodes)), 6, '两条都还在 start：最新一批是 6')
+
+  // B 进入 result（ToolResultNode 没有 step 字段）：坐标必须仍从 location 读出 6。
+  nodes.set('B', {
+    kind: 'tool-call', anchorSeq: 11,
+    location: { kind: 'step', step: { step: 6 } }, data: { root: { kind: 'tool-result', seq: 20 } },
+  })
+  assert.equal(latestStepOf(MEMBERS, nodeOf(nodes)), 6,
+    'B 完成后 latestStep 不得回退（回退会把 step5 的行误判为最新一批）')
+
+  // 用聚合值判定 step5 的行：必须收起。
+  assert.equal(isLatestStep(5, latestStepOf(MEMBERS, nodeOf(nodes))), false,
+    '下一批已出现（step6）→ step5 的行收起')
+})
+
+test('latestStepOf：全部未知时返回 undefined（fail-open）', () => {
+  const nodes = new Map([
+    ['A', { kind: 'tool-call', anchorSeq: 10, data: { root: { kind: 'tool-result', seq: 1 } } }],
+    ['B', { kind: 'tool-call', anchorSeq: 11, data: { root: { kind: 'tool-result', seq: 2 } } }],
+  ])
+  assert.equal(latestStepOf(MEMBERS, nodeOf(nodes)), undefined, '无坐标可证明时不得编造历史值')
+  assert.equal(isLatestStep(5, latestStepOf(MEMBERS, nodeOf(nodes))), true, '未知聚合 → 行保持展开')
+})
+
+test('latestStepOf：空组 / 缺成员时返回 undefined', () => {
+  assert.equal(latestStepOf([], () => ({ kind: 'tool-call' })), undefined)
+  assert.equal(latestStepOf(MEMBERS, () => undefined), undefined)
+})
+
+test('latestStartedAnchorOf：result 阶段仍保留操作坐标（含 location 缺失）', () => {
+  // 操作坐标本来就来自节点自身的 `anchorSeq`，`result` 阶段不丢；这里守住
+  // 「聚合只统计已开始成员」这一条不变。
+  const nodes = new Map([
+    ['A', { kind: 'tool-call', anchorSeq: 10, data: { root: { kind: 'tool-result', seq: 1 } } }],
+    ['B', { kind: 'tool-call', anchorSeq: 11, data: { root: { phase: 'preparing' } } }],
+  ])
+  assert.equal(latestStartedAnchorOf(MEMBERS, nodeOf(nodes)), 10,
+    'preparing 的 B 不算已开始 → 最新已开始仍是 A')
+  assert.equal(isLatestAnchor(11, latestStartedAnchorOf(MEMBERS, nodeOf(nodes))), true,
+    '未知 / 未开始的行 fail-open 保持展开')
+})
+
+test('latestStartedAnchorOf：未知 phase 不算已开始（与 toolStarted 同门）', () => {
+  const nodes = new Map([
+    ['A', { kind: 'tool-call', anchorSeq: 10, data: { root: { phase: 'unknown-phase' } } }],
+    ['B', { kind: 'tool-call', anchorSeq: 11, data: { root: { kind: 'tool-result', seq: 2 } } }],
+  ])
+  assert.equal(latestStartedAnchorOf(MEMBERS, nodeOf(nodes)), 11,
+    '未知 phase 不得抢走「最新已开始」')
+})
+
+test('latestStartedAnchorOf：空组返回 undefined', () => {
+  assert.equal(latestStartedAnchorOf([], () => undefined), undefined)
 })

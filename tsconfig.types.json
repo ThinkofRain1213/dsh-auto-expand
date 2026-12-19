@@ -1,0 +1,29 @@
+{
+  // 公开类型声明产物。`pnpm build:types` 生成 lib/types/**，
+  // package.json 的 types / exports 指向它。
+  //
+  // 继承仓库 tsconfig 的 target/module/strict 等设置：声明产物必须与源码用
+  // 同一套解析规则，否则 `skipLibCheck:false` 的消费者会看到不同的模块形状。
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // 只产出 .d.ts，不产出任何 JS（JS 由 tsdown 负责）。
+    // `noEmit` 必须显式关掉：它从基类继承为 true，而 emitDeclarationOnly
+    // 只有在允许 emit 时才生效 —— 否则 `pnpm build:types` 静默产出空目录。
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    // 与 tsdown 的 outDir=lib 分开，避免两者互相覆盖。
+    "declarationDir": "lib/types",
+    // 不生成 .d.ts.map：产物只需 .d.ts，额外文件会让入库清单膨胀。
+    "declarationMap": false,
+    // brief 指定的必需项。注意**不要**把它当成「声明产物里不会出现 .ts/.tsx
+    // 扩展名」的保证：该选项改写的是相对导入的扩展名（主要是 JS 产物），
+    // `tsc` 产出的 `.d.ts` 里仍可能保留 `.ts`/`.tsx` 说明符（本仓库实测：
+    // `settings.d.ts -> ./contract/client-services.d.ts`、
+    // `AutoNodeSeat.d.ts -> ./AutoNodeSeat.tsx` …）。TypeScript 在声明文件
+    // 解析时会把它们落到对应的 `.d.ts`，因此发布出去的声明仍然自洽；这一点
+    // 由 `tests/fixtures/type-consumer/tsconfig.declarations.json` 在
+    // `skipLibCheck:false` 下逐个文件证明，而不是靠本选项「剥掉所有扩展名」。
+    "rewriteRelativeImportExtensions": true
+  }
+}

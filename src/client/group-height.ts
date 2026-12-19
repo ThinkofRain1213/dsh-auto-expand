@@ -52,6 +52,7 @@
  * 都是**用一个特殊值去补偿缺失的状态槽位**的代价。现在无上限由独立布尔表达，
  * 这些代价全部消失。
  */
+import { isValidGroupHeightPercent } from '../shared/group-height-validation.ts'
 
 /** 自定义高度的应用范围（顺序即设置页下拉顺序）。 */
 export const GROUP_HEIGHT_MODES = ['off', 'auto-expand', 'all'] as const
@@ -99,7 +100,13 @@ export interface GroupHeightInput {
   readonly unlimited: boolean
   /** 应用范围：`off` / `auto-expand` / `all`。 */
   readonly mode: GroupHeightMode
-  /** 高度百分比；100 = 官方默认。 */
+  /**
+   * 高度百分比；100 = 官方默认。
+   *
+   * 非法值（`NaN` / `±Infinity` / 负数 / 派生乘法溢出）由共享判据
+   * `isValidGroupHeightPercent` 拒绝，不生成内联样式——见
+   * `shared/group-height-validation.ts`。
+   */
   readonly percent: number
 }
 
@@ -127,10 +134,14 @@ export interface GroupHeightStyle {
  * | 1 | `!capped` | `null`（官方本就不设上限） |
  * | 2 | `mode === 'auto-expand' && (!groupAutoExpand \|\| !isCurrent)` | `null`（窗口外 / 历史组不应用） |
  * | 3 | `unlimited` | 无上限，成对给 `overflow-y` |
- * | 4 | `percent === 100` | `null`（与官方逐像素相同，不干预） |
- * | 5 | 其他 | `min(percent*4 px, percent*0.5 vh)` |
+ * | 4 | 百分比非法 | `null`（交给官方 CSS，不生成无效声明） |
+ * | 5 | `percent === 100` | `null`（与官方逐像素相同，不干预） |
+ * | 6 | 其他 | `min(percent*4 px, percent*0.5 vh)` |
  *
- * 第 4 条是「100% = 官方默认」的实现：不写任何内联样式，让 `.body` 的
+ * 第 4 条守的是「绝不生成 `NaNpx` / `Infinitypx`」：`1e308 * 4` 溢出成
+ * `Infinity`，而 `min(Infinitypx, …)` 是无效声明，浏览器会静默忽略整条规则。
+ *
+ * 第 5 条是「100% = 官方默认」的实现：不写任何内联样式，让 `.body` 的
  * `min(400px, 50vh)` 原样生效。这样默认状态与未安装插件**完全一致**。
  *
  * @param input - 组状态与当前设置。
@@ -141,6 +152,9 @@ export function groupHeight(input: GroupHeightInput): GroupHeightStyle | null {
   if (!input.capped) return null
   if (input.mode === 'auto-expand' && (!input.groupAutoExpand || !input.isCurrent)) return null
   if (input.unlimited) return { maxHeight: 'none', overflowY: 'visible' }
+  // 非法百分比不写内联：`1e308 * 4` 是 Infinity，`min(Infinitypx, …)` 是
+  // 无效声明，浏览器会静默丢掉整条规则——用户只会看到「设了没反应」。
+  if (!isValidGroupHeightPercent(input.percent)) return null
   // 100% 就是官方默认，不写内联 —— 让 CSS 的 min(400px, 50vh) 原样生效。
   if (input.percent === DEFAULT_GROUP_HEIGHT_PERCENT) return null
   return { maxHeight: `min(${input.percent * 4}px, ${input.percent * 0.5}vh)` }

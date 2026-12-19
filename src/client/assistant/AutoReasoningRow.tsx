@@ -3,8 +3,10 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
  *
- * 修改点（一处）：
- *   - `useDisclosure()` → `useRegisteredAutoDisclosure(autoOpenFor(...))`（收起时机与手动行登记）。
+ * 修改点（两处）：
+ *   - `useDisclosure()` → `useRegisteredAutoDisclosure(autoOpenFor(...), resetVersion)`（可配置的收起时机与手动行登记）；
+ *   - 新增 `useDisclosureResetVersion()` 订阅——外层 Turn 的官方 reset
+ *     必须能清除本行的人工覆盖（见 `disclosure-reset-context.ts`）。
  *
  * 收起时机这一层是 2026-10-23 的修订：此前思考行只有「流式中 && 组展开」这一
  * 条硬编码规则（等价于时机 1「本条完成时」），现在与工具行**共用同一套四个
@@ -23,6 +25,7 @@ import { DisclosureRow, IconThinkOutlineRegular, TextShimmer } from '@deepseek-a
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ChatViewSlotProps, UsePresentation } from '../contract/slots.ts'
 import { useRegisteredAutoDisclosure } from '../manual-row-registry.ts'
+import { useDisclosureResetVersion } from '../disclosure-reset-context.ts'
 import { useAutoExpandSettings } from '../settings.ts'
 import { autoOpenFor, isLatestAnchor, isLatestStep } from '../collapse-timing.ts'
 import { GroupOpenContext } from '../group-open-context.ts'
@@ -115,6 +118,9 @@ export const AutoReasoningRow = memo(function AutoReasoningRow({
   const group = useContext(GroupOpenContext)
   // 设置：开关 + 收起时机。
   const settings = useAutoExpandSettings()
+  // 外层 Turn 的官方 disclosure reset 版本：整轮被隐藏再显示时清空人工覆盖，
+  // 与官方 `useDisclosure` 的行为保持一致。
+  const resetVersion = useDisclosureResetVersion()
   // ── 核心改动：自动展开策略 ──────────────────────────────────────────────
   // 官方为 `useDisclosure()`（恒从折叠开始）。这里改为判据：
   //   enabled       ：开关开 && 组展开 && 处于当前轮自动展开窗口
@@ -130,7 +136,7 @@ export const AutoReasoningRow = memo(function AutoReasoningRow({
     isLatestBatch: isLatestStep(step, group.latestStep),
     isLatestNode: isLatestAnchor(anchorSeq, group.latestStartedAnchorSeq),
     enabled: settings.reasoningAutoExpand && group.open && group.auto,
-  }))
+  }), resetVersion)
   // 剥离 `<signature>` 协议块。剥完为空时整行不渲染，否则会留下空白思考行。
   const { text: displayText, hidden } = useMemo(() => {
     const next = reasoningText(text)

@@ -1,7 +1,7 @@
 {
   "$comment": "由 `pnpm drift:record` 生成。记录每个克隆文件在上游 checkout 里的内容哈希。",
   "commit": "ddac96760b",
-  "generatedAt": "2026-11-12T03:46:15.787Z",
+  "generatedAt": "2026-12-19T08:32:41.062Z",
   "packages": {
     "@deepseek-ai/dsh-client-ui-chat": {
       "version": "0.2.2-rc.2",
@@ -12,6 +12,36 @@
       "version": "0.2.2-rc.2",
       "recorded": "0.2.2-rc.2",
       "sourceRoot": "packages/client/ui-conversation/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-tool": {
+      "version": "0.2.2-rc.2",
+      "recorded": "0.2.2-rc.2",
+      "sourceRoot": "packages/client/ui-tool/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-slots": {
+      "version": "0.2.2-rc.2",
+      "recorded": "0.2.2-rc.2",
+      "sourceRoot": "packages/client/ui-slots/src"
+    },
+    "@deepseek-ai/dsh-client-ui-settings": {
+      "version": "0.2.2-rc.2",
+      "recorded": "0.2.2-rc.2",
+      "sourceRoot": "packages/client/ui-settings/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-plugin-manager": {
+      "version": "0.2.2-rc.2",
+      "recorded": "0.2.2-rc.2",
+      "sourceRoot": "packages/client/ui-plugin-manager/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-primitives": {
+      "version": "0.2.2-rc.2",
+      "recorded": "0.2.2-rc.2",
+      "sourceRoot": "packages/client/ui-primitives/src"
+    },
+    "@deepseek-ai/dsh-client-locale": {
+      "version": "0.2.2-rc.2",
+      "recorded": "0.2.2-rc.2",
+      "sourceRoot": "packages/client/locale/src/client"
     }
   },
   "files": [
@@ -311,6 +341,125 @@
           "source": "ui-chat:contract/assistant-content.ts",
           "package": "@deepseek-ai/dsh-client-ui-chat",
           "sha256": "sha256-a736c22b643545b1acd072e850add94bdf628c25c13e5fb1dd1046fffaa18c85"
+        }
+      ]
+    },
+    {
+      "local": "src/client/contract/slot-declarations.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-plugin-manager:slot-contract.ts",
+          "package": "@deepseek-ai/dsh-client-ui-plugin-manager",
+          "sha256": "sha256-5143aad0d042f8f20fc926c8800f1f49d7153f23a8423182da1a79a7f50a44ba"
+        }
+      ]
+    },
+    {
+      "local": "src/client/contract/client-services.d.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-settings:config-form-types.ts",
+          "package": "@deepseek-ai/dsh-client-ui-settings",
+          "sha256": "sha256-68384732dca9f586dffe0d3fa9b4e7b448ff23ca36f051840312f1e73fc6f75c"
+        },
+        {
+          "source": "ui-settings:config-form.ts",
+          "package": "@deepseek-ai/dsh-client-ui-settings",
+          "sha256": "sha256-2b5ef40f2bb06c1af50152d494aaf72c10b7127d563d86e7726b12342e3f8f5b"
+        },
+        {
+          "source": "locale:index.ts",
+          "package": "@deepseek-ai/dsh-client-locale",
+          "sha256": "sha256-42faa634839243668e834b84118961ea4c9dbf5df78b6596d0b2ae17094a626d"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/AutoToolCallTree.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-tool:tool/ToolCallTree.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-tool",
+          "sha256": "sha256-fbb6a0e2b82db325a90ed1f491deb0972c50fe368ac9b0ca00c7181ede7e054f"
+        },
+        {
+          "source": "ui-tool:contract/slots.ts",
+          "package": "@deepseek-ai/dsh-client-ui-tool",
+          "sha256": "sha256-bd13fa134ad75b25587c089324b5aa8a88a12fe881cce27e457c6398cbd8d970"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/use-tool-disclosure.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-tool:tool/components/ToolRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-tool",
+          "sha256": "sha256-a979ccb04fd38cfd1e8e45e2c0bb2fadbcc4aa693ba6402428dc3bcde405015f"
+        },
+        {
+          "source": "ui-tool:tool/ToolCallTree.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-tool",
+          "sha256": "sha256-fbb6a0e2b82db325a90ed1f491deb0972c50fe368ac9b0ca00c7181ede7e054f"
+        }
+      ]
+    },
+    {
+      "local": "src/client/wrap.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-slots:index.ts",
+          "package": "@deepseek-ai/dsh-client-ui-slots",
+          "sha256": "sha256-88b9a30149c01827ee85dffc0050a723bf3dd7e8485856704804a681eb9c66d7"
+        }
+      ]
+    },
+    {
+      "local": "src/client/locales.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-slots:index.ts",
+          "package": "@deepseek-ai/dsh-client-ui-slots",
+          "sha256": "sha256-88b9a30149c01827ee85dffc0050a723bf3dd7e8485856704804a681eb9c66d7"
+        }
+      ]
+    },
+    {
+      "local": "src/client/settings.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-settings:config-form.ts",
+          "package": "@deepseek-ai/dsh-client-ui-settings",
+          "sha256": "sha256-2b5ef40f2bb06c1af50152d494aaf72c10b7127d563d86e7726b12342e3f8f5b"
+        }
+      ]
+    },
+    {
+      "local": "src/client/settings-write.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-settings:config-form.ts",
+          "package": "@deepseek-ai/dsh-client-ui-settings",
+          "sha256": "sha256-2b5ef40f2bb06c1af50152d494aaf72c10b7127d563d86e7726b12342e3f8f5b"
+        }
+      ]
+    },
+    {
+      "local": "src/client/settings-card.module.css",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-primitives:settings-form/fields.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-primitives",
+          "sha256": "sha256-eb147988b2e325f3cfcff41cb217f21d73bcd4b5fb9ab0639cca4234b595dca4"
         }
       ]
     }

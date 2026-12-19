@@ -221,5 +221,7 @@ test('标题使用明确 ref，body 合并独立 ref 与官方 ref', () => {
   assert.match(source, /bodyElementRef\.current = element/)
   assert.match(source, /actionBodyRef as MutableRefObject<HTMLDivElement \| null>/)
   assert.match(source, /<div ref=\{bodyRef\} id=\{bodyId\}/)
-  assert.match(source, /useProcessScroll\(actionBodyRef, contentRef, open, grouped\)/)
+  assert.match(source,
+    /useProcessScroll\(\s*actionBodyRef, contentRef, open, grouped, members !== undefined,?\s*\)/,
+    '滚动 hook 必须同时接收合并后的 actionBodyRef 与 review 的 body 就绪信号')
 })

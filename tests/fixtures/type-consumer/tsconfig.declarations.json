@@ -1,0 +1,17 @@
+{
+  "//": "完整声明清单程序：加载 lib/types/** 下每一个 .d.ts，skipLibCheck:false。两个公开入口之外的声明（settings*/flow/* 等）不可被消费者 import，但它们会被 files:['lib'] 原样发布；这条程序证明整棵声明图自洽，而不只是两个入口。",
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "esModuleInterop": true,
+    "verbatimModuleSyntax": false,
+    "jsx": "react-jsx",
+    "types": []
+  },
+  "include": ["../../../lib/types/**/*.d.ts"]
+}

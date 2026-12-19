@@ -170,6 +170,18 @@ test('时机行：操作组与本层同时关闭时，优先报告操作组', ()
   assert.equal(state.toolTiming.gate, 'workGroup')
 })
 
+test('X-03：外部把操作组关掉后，已展开的时机行从「未锁」翻成「被锁」', () => {
+  // 事件序列（菜单已展开 → Host 快照外部变化）在
+  // `tests/settings-card.spec.mjs` 里驱动真实组件；这里钉住它依赖的纯状态：
+  // 锁定完全由当前快照派生，不携带「之前打开过菜单」的历史，因此渲染层
+  // 一旦看到 locked=true 就必须关闭菜单。
+  const before = deriveSettingsCardState(values(true, true, true))
+  const after = deriveSettingsCardState(values(false, true, true))
+  assert.equal(before.reasoningTiming.locked, false)
+  assert.equal(after.reasoningTiming.locked, true)
+  assert.equal(after.reasoningTiming.gate, 'workGroup', '锁定原因必须点名上层控制者')
+})
+
 test('时机行门控的全组合矩阵', () => {
   for (const group of [true, false]) {
     for (const own of [true, false]) {
@@ -376,7 +388,7 @@ test('范围下拉永远不传 locked，且写入用字段常量', () => {
   assert.equal(/locked/.test(row), false, '范围下拉始终可用，不得传 locked')
   assert.match(row, /options=\{heightModeOptions\}/,
     '范围选项必须来自三档共享枚举生成的 heightModeOptions')
-  assert.match(row, /setAutoExpandSetting\(GROUP_HEIGHT_MODE_FIELD,/,
+  assert.match(row, /applySetting\(GROUP_HEIGHT_MODE_FIELD,/,
     '范围下拉的写入口必须是字段常量 GROUP_HEIGHT_MODE_FIELD')
 })
 

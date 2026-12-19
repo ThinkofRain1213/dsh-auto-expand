@@ -3,9 +3,11 @@
  *
  * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
  *
- * 修改点（仅一处）：
+ * 修改点（两处）：
  *   - 由 `AutoFlow` 分发到本插件自己的 `AutoAssistantNodeView`（在 `renderSlot`
  *     的 fallback 里），而不是官方 `AssistantNodeView`。
+ *   - 把官方 `disclosureReset` 通过 `DisclosureResetContext` 提供给内层行
+ *     （思考行与工具行），使整轮折叠再展开时人工覆盖被清除。
  *
  * 其余逻辑逐字保留，包括第一层（整轮折叠）的全部判定、`disclosureReset`
  * 机制、以及 `data-*` 属性。第一层不属本插件范围，必须与官方完全一致。
@@ -22,6 +24,7 @@ import type {
 import type { ChatNode } from '../contract/chat-nodes.ts'
 import type { ChatNodeStore } from '../contract/snapshot.ts'
 import { hasAssistantReplyContent, isAtOrOutside, turnProcessAlwaysOpen, turnProcessOpen } from '../contract/chat-contract.ts'
+import { DisclosureResetContext } from '../disclosure-reset-context.ts'
 import { hiddenOrCollapsing } from './flow-utils.ts'
 import css from './chat-flow.module.css'
 
@@ -179,17 +182,25 @@ export const AutoNodeSeat = memo(function AutoNodeSeat({
       data-turn-process-member={processMember || undefined}
       data-turn-process-hidden={processHidden || undefined}
     >
-      {renderSlot('conversation.chat.node', routedOwner, {
-        entryKey: routedNode.kind,
-        hookContext,
-        fallback: (
-          <JsonBlock
-            label={t('message.unknownSurface', { type: routedNode.kind })}
-            payload={routedNode.data}
-            truncatedLabel={total => t('json.truncated', { total })}
-          />
-        ),
-      })}
+      {/*
+        把官方 `disclosureReset` 送进内层行：思考行与工具行都替换了官方的
+        `useDisclosure`，只有订阅同一个版本，整轮折叠再展开时人工覆盖才会
+        像官方那样被清除。Provider 必须包住 `renderSlot`——两条链路都渲染在
+        这个 subtree 里。
+      */}
+      <DisclosureResetContext.Provider value={disclosureReset}>
+        {renderSlot('conversation.chat.node', routedOwner, {
+          entryKey: routedNode.kind,
+          hookContext,
+          fallback: (
+            <JsonBlock
+              label={t('message.unknownSurface', { type: routedNode.kind })}
+              payload={routedNode.data}
+              truncatedLabel={total => t('json.truncated', { total })}
+            />
+          ),
+        })}
+      </DisclosureResetContext.Provider>
     </div>
   )
 })

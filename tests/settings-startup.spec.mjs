@@ -68,6 +68,15 @@ export const AutoFlow = () => null
 export const AutoAssistantNodeView = () => null
 export const makeAutoToolCallTree = () => () => null
 export const SettingsCard = () => null
+export const AUTO_TOOLVIEW_COMPONENTS = []
+export const AutoContextNodeView = () => null
+export const AutoSystemPromptNodeView = () => null
+export const AutoTurnTriggerNodeView = () => null
+export const AutoRetryNodeView = () => null
+export const AutoCommandNodeView = () => null
+export const AutoTeamCommandRow = () => null
+export const makeAutoCompactionNodeView = () => () => null
+export const makeAutoManualCompactionNodeView = () => () => null
 `
 
 registerHooks({
@@ -78,7 +87,8 @@ registerHooks({
     if (specifier.endsWith('.css')) {
       return { url: `data:text/javascript,${encodeURIComponent(cssStub)}`, shortCircuit: true }
     }
-    if (/(?:AutoFlow|AutoAssistantNodeView|AutoToolCallTree|settings-card)\.tsx$/.test(specifier)) {
+    if (/(?:AutoFlow|AutoAssistantNodeView|AutoToolCallTree|settings-card|AutoContextNodeView|AutoSystemPromptNodeView|AutoTurnTriggerNodeView|AutoRetryNodeView)\.tsx$/.test(specifier)
+      || /(?:toolviews|command)[/\\]index\.ts$/.test(specifier)) {
       return { url: `data:text/javascript,${encodeURIComponent(componentStub)}`, shortCircuit: true }
     }
     return nextResolve(specifier, context)

@@ -1,7 +1,7 @@
 {
   "$comment": "由 `pnpm drift:record` 生成。记录每个克隆文件在上游 checkout 里的内容哈希。",
   "commit": "22a53e17f6",
-  "generatedAt": "2026-12-19T09:54:21.258Z",
+  "generatedAt": "2026-12-19T11:11:55.813Z",
   "packages": {
     "@deepseek-ai/dsh-client-ui-chat": {
       "version": "0.3.0-rc.4",
@@ -42,6 +42,26 @@
       "version": "0.3.0-rc.4",
       "recorded": "0.3.0-rc.4",
       "sourceRoot": "packages/client/locale/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-skill": {
+      "version": "0.3.0-rc.4",
+      "recorded": "0.3.0-rc.4",
+      "sourceRoot": "packages/client/ui-skill/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-deliverables": {
+      "version": "0.3.0-rc.4",
+      "recorded": "0.3.0-rc.4",
+      "sourceRoot": "packages/client/ui-deliverables/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-agent-team": {
+      "version": "0.3.0-rc.4",
+      "recorded": "0.3.0-rc.4",
+      "sourceRoot": "packages/client/ui-agent-team/src/client"
+    },
+    "@deepseek-ai/dsh-client-ui-cordis": {
+      "version": "0.3.0-rc.4",
+      "recorded": "0.3.0-rc.4",
+      "sourceRoot": "packages/extensions/ui-cordis/src/client"
     }
   },
   "files": [
@@ -460,6 +480,372 @@
           "source": "ui-primitives:settings-form/fields.module.css",
           "package": "@deepseek-ai/dsh-client-ui-primitives",
           "sha256": "sha256-eb147988b2e325f3cfcff41cb217f21d73bcd4b5fb9ab0639cca4234b595dca4"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/ContextBody.tsx",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-chat:chat/ContextBody.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-beee4fbe1a3156ccb7f728e71083828346424a93451d3a9d7c0eb207f439fbfe"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/ContextBody.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-chat:chat/ContextBody.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-a51315a42a41d066de03778d5a014af316f13c7cda36043743f10a39222d0730"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/ContextInjectionRow.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/ContextInjectionRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-1995c33e232be8625f06cdd2635d952198c32005f1c3ccaf562f0649858ce752"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/ContextInjectionRow.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-chat:chat/ContextInjectionRow.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-1877c8962bf9462e9763517873e13660e9e8ef3d3e385853b388a377cdd3c808"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/AutoContextNodeView.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/MessageItem.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-871298b508acef58bfc4dd873e1481d2313f8a423ee5ceecbaff11433c1bcf78"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/AutoSystemPromptNodeView.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/SystemPromptRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-52817a1a6f988a3b4090f9ed803dbf850a3aa31d1958646fb705c30ae0c1ff53"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/AutoTurnTriggerNodeView.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/TurnTriggerNodeView.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-af5b4945f655abe50816992608603ef625f37edd14907d3c7f48755b42ed0244"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/TurnTriggerNodeView.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-chat:chat/TurnTriggerNodeView.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-5876f76cb21bb13c7d6e309894eca27695a5e84bba668ca32b9a1c98506ec994"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/turn-trigger.ts",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-chat:chat/turn-trigger.ts",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-5aae78273b0229a72a5f9f896bbd32c69407775a4fcc348936824bd9cccf1d9a"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/AutoRetryNodeView.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/MessageItem.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-871298b508acef58bfc4dd873e1481d2313f8a423ee5ceecbaff11433c1bcf78"
+        }
+      ]
+    },
+    {
+      "local": "src/client/rows/AutoRetryNodeView.module.css",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/MessageItem.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-0f90102ab41429374f3b1ed89f3c954b986e79976a40881dc78d7f02bf9e9665"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoCommandStatusRow.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/CommandStatusRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-015c37f49276cb29cb4dc885d2590b9b0e49161acd4d1649b782fae9be726909"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoCommandStatusRow.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-chat:chat/CommandStatusRow.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-b20c378e81c992132575f631bb134c52043d62b1c802b5817472cc74896312c5"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoGenericCommandCard.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/GenericCommandCard.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-798b55d88102a42bc19113a9b8e6b169d7a24f4276299017608833a649e2e0a9"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoCompactionCommandCard.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/CompactionCommandCard.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-eef949bdac3ccd9c8d5c1bcb780deba990a997c611d41609c8157616193734a0"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoCompactionNodeViews.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/CommandNodeView.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-e961966d64bcedfa1a4d2852dfefd9a2d51d6a815755bd104fa7eacdfdb1f0c1"
+        },
+        {
+          "source": "ui-chat:chat/MessageItem.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-871298b508acef58bfc4dd873e1481d2313f8a423ee5ceecbaff11433c1bcf78"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoCommandNodeView.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/CommandNodeView.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-e961966d64bcedfa1a4d2852dfefd9a2d51d6a815755bd104fa7eacdfdb1f0c1"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoCommandNodeView.module.css",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-chat:chat/ChatView.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-chat",
+          "sha256": "sha256-cdbc4555d4a91b00590df9a3d4d81072e19cce5e433f55261fa254b96c3d83a3"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoTeamCommandRow.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-agent-team:TeamCommandRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-agent-team",
+          "sha256": "sha256-ea43fd76ab8e00b6db28ff5a90896c24604b240d14efc3eddbcf11b85270b62d"
+        }
+      ]
+    },
+    {
+      "local": "src/client/command/AutoTeamCommandRow.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-agent-team:TeamCommandRow.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-agent-team",
+          "sha256": "sha256-cfc9254f2d3627b295ccdd42bac5161540006d7cbd556bc031bacbec0454227c"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/SkillRow.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-skill:SkillRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-skill",
+          "sha256": "sha256-5a950d664ef6fa056ff7b9b76856be0ad7a284631e4b7249d1a0ec6584d4b0de"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/SkillRow.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-skill:SkillRow.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-skill",
+          "sha256": "sha256-06082f8f2b8b9ba81f2a6538f8d42f95c0e7948b00718c78041571d5511c47a1"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/PresentRow.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-deliverables:PresentRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-deliverables",
+          "sha256": "sha256-0329894e5aa926e44ef50e56cbc0e4deb5f39cb3fc9d7140ce5e7ca44663fdaf"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/PresentRow.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-deliverables:PresentRow.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-deliverables",
+          "sha256": "sha256-7d57ef8fbe0da242af78172b84043ff8ad0c7d8581bd5d71e8d86684db161d0a"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/CordisDefineRow.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-cordis:CordisDefineRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-883165ce913f2316a046edf22e185a714b911f958192851bd5091bddd556c5c5"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/CordisDefineRow.module.css",
+      "kind": "verbatim",
+      "sources": [
+        {
+          "source": "ui-cordis:CordisDefineRow.module.css",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-c8751054b9ee7b63bee437eb8747f9ef60a1fa408edf8896a7d0859305ddd109"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/CordisPreparingRow.tsx",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-cordis:CordisPreparingRow.tsx",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-cfb63b4997aeb62ddcecb965029ed3d16d4ad4bb096ec53b4b4b4efd49747f05"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/card-model.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-cordis:card-model.ts",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-a031b7743313b718c89df11fc36b88da6fc0211a16910cdb12849aaa0f035145"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/status.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-cordis:status.ts",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-4d76a0f2ce7c265d7b9fc080087d5cade350ec882b1355361dcfcfd17c45abe3"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/cordis-types.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-cordis:events.ts",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-541364136054095cb81f849dfde016a8868698d5e24dbb501ac00fbc725cda57"
+        },
+        {
+          "source": "ui-cordis:dynamic-port.ts",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-9e938480c0bf3dec0ff4e5248101c9790b965dbc7569993f775a9738bbe84816"
+        },
+        {
+          "source": "ui-cordis:inventory.ts",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-f7738133b721b8850d29d667aa9d29e1585319e7392f1d13cf24629494a4c896"
+        },
+        {
+          "source": "ui-cordis:slots.ts",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-0dafe21bcfe43cfc203ff81fa23541e3a9902ad3c5157c4a0a592e251a975016"
+        },
+        {
+          "source": "ui-cordis:locales.ts",
+          "package": "@deepseek-ai/dsh-client-ui-cordis",
+          "sha256": "sha256-505e86f91b399388aae5b012416d5b889736be24b21f42390bc5dfb5ff470958"
+        }
+      ]
+    },
+    {
+      "local": "src/client/tool/toolviews/types.ts",
+      "kind": "partial",
+      "sources": [
+        {
+          "source": "ui-tool:contract/slots.ts",
+          "package": "@deepseek-ai/dsh-client-ui-tool",
+          "sha256": "sha256-7e21f10cb29a289fea4a0ff7ca9ea50fe8cc664ad2ec0bcef08a68a624f108a6"
         }
       ]
     }

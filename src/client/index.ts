@@ -22,16 +22,25 @@
  * P7 改用**包裹**：官方 `ToolCallTree` 原样渲染在包裹层内部，toolview 分派
  * 与 fallback 全部保留，**无需克隆任何 `ui-tool` 代码**。
  *
- * **当前处于 Step 0**：包裹层只做恒等透传，**不改变任何行为**。目的见
- * `spec/P7-PLAN.md` §4.1——先在真机证明包裹零副作用，通过后才在 Step 2
- * 替换 `useDisclosure`。
+ * 当前已用 `useAutoToolDisclosure` 覆盖 `useDisclosure`（并透传
+ * `inspectCall`），0.5.0 起还通过 `extra` 目标包裹 11 个新增行/工具视图。
+ * 历史 Step 0 验证见 `spec/P7-PLAN.md`；常规工具视图仍不克隆 `ui-tool`。
  */
 import type { ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { installWrappers } from './install-wrappers.ts'
+import { installWrappers, type ExtraWrapperTarget } from './install-wrappers.ts'
 import { AutoFlow } from './flow/AutoFlow.tsx'
 import { AutoAssistantNodeView } from './assistant/AutoAssistantNodeView.tsx'
 import { makeAutoToolCallTree } from './tool/AutoToolCallTree.tsx'
+import { AUTO_TOOLVIEW_COMPONENTS } from './tool/toolviews/index.ts'
+import { AutoContextNodeView } from './rows/AutoContextNodeView.tsx'
+import { AutoSystemPromptNodeView } from './rows/AutoSystemPromptNodeView.tsx'
+import { AutoTurnTriggerNodeView } from './rows/AutoTurnTriggerNodeView.tsx'
+import { AutoRetryNodeView } from './rows/AutoRetryNodeView.tsx'
+import {
+  AutoCommandNodeView, AutoTeamCommandRow,
+  makeAutoCompactionNodeView, makeAutoManualCompactionNodeView,
+} from './command/index.ts'
 import { SettingsCard } from './settings-card.tsx'
 import { SETTINGS_NS } from './locales.ts'
 import { installOptionalSettings } from './settings.ts'
@@ -55,6 +64,65 @@ const WRAPPER_COMPONENTS = {
   flow: AutoFlow as unknown as ComponentType<never>,
   assistant: AutoAssistantNodeView as unknown as ComponentType<never>,
   tool: makeAutoToolCallTree,
+  extra: [
+    // 忽略官方 useDisclosure prop 的自定义 toolview：替换为受控克隆，
+    // 仍由 tool-call 包裹层的 useDisclosure prop 与现有「工具」开关控制。
+    ...AUTO_TOOLVIEW_COMPONENTS.map(item => ({
+      id: `toolview-${item.key}`,
+      slot: 'tool.call.toolview',
+      key: item.key,
+      make: () => item.component as unknown as ComponentType<never>,
+    })),
+    // 操作组内独立行：使用 context/command 设置与组坐标复用现有自动内核。
+    {
+      id: 'node-context',
+      slot: 'conversation.chat.node',
+      key: 'context',
+      make: () => AutoContextNodeView as unknown as ComponentType<never>,
+    },
+    {
+      id: 'node-system-prompt',
+      slot: 'conversation.chat.node',
+      key: 'system-prompt',
+      make: () => AutoSystemPromptNodeView as unknown as ComponentType<never>,
+    },
+    {
+      id: 'node-turn-trigger',
+      slot: 'conversation.chat.node',
+      key: 'turn-trigger',
+      make: () => AutoTurnTriggerNodeView as unknown as ComponentType<never>,
+    },
+    {
+      id: 'node-model-retry',
+      slot: 'conversation.chat.node',
+      key: 'model-retry',
+      make: () => AutoRetryNodeView as unknown as ComponentType<never>,
+    },
+    {
+      id: 'node-command',
+      slot: 'conversation.chat.node',
+      key: 'command',
+      make: () => AutoCommandNodeView as unknown as ComponentType<never>,
+    },
+    {
+      id: 'node-manual-compaction',
+      slot: 'conversation.chat.node',
+      key: 'manual-compaction',
+      make: makeAutoManualCompactionNodeView,
+    },
+    {
+      id: 'node-compaction',
+      slot: 'conversation.chat.node',
+      key: 'compaction',
+      make: makeAutoCompactionNodeView,
+    },
+    {
+      id: 'commandview-team',
+      slot: 'conversation.chat.commandview',
+      key: 'team',
+      make: () => AutoTeamCommandRow as unknown as ComponentType<never>,
+    },
+  ] satisfies ExtraWrapperTarget[],
 } as const
 
 /**
@@ -79,7 +147,7 @@ export function apply(ctx: Context): void {
   const client = ctx as unknown as AutoExpandClientContext
 
   // ── 核心：渲染包裹 ──────────────────────────────────────────────────
-  client.effect(() => installWrappers(client, WRAPPER_COMPONENTS), 'dsh-auto-expand: 包裹 flow、assistant-step 与 tool-call')
+  client.effect(() => installWrappers(client, WRAPPER_COMPONENTS), 'dsh-auto-expand: 包裹 flow、assistant-step 与工具/行级披露')
 
   // ── 可选：设置页（configForms 接管 与 locale 卡片 各自独立注入） ─────
   installOptionalSettings(client, (scope) => {

@@ -221,6 +221,20 @@ export declare function latestStepOf(members: readonly MemberKeyReference[], nod
  * @returns 最新已开始操作的 `anchorSeq`；无已开始成员时为 `undefined`。
  */
 export declare function latestStartedAnchorOf(members: readonly MemberKeyReference[], nodeOf: (key: string) => unknown): number | undefined;
+/**
+ * 组内上下文/系统提示类行（context、system-prompt）的最新 anchorSeq。
+ * @param members - 组内成员引用。
+ * @param nodeOf - 按 key 取快照节点。
+ * @returns 最新同类 anchorSeq；无成员时为 undefined（由行判据 fail-open）。
+ */
+export declare function latestContextAnchorOf(members: readonly MemberKeyReference[], nodeOf: (key: string) => unknown): number | undefined;
+/**
+ * 组内命令结果类行（command、manual-compaction、compaction）的最新 anchorSeq。
+ * @param members - 组内成员引用。
+ * @param nodeOf - 按 key 取快照节点。
+ * @returns 最新同类 anchorSeq；无成员时为 undefined（由行判据 fail-open）。
+ */
+export declare function latestCommandAnchorOf(members: readonly MemberKeyReference[], nodeOf: (key: string) => unknown): number | undefined;
 /** {@link autoOpenFor} 的输入。 */
 export interface CollapseTimingInput {
     /** 收起时机。 */

@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-expand",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "DSH plugin: keep the running turn's work visible — process groups, reasoning and tool results expand automatically and fold at the selected time (by default, when each process group ends), leaving history untouched.",
   "license": "MIT",
   "type": "module",

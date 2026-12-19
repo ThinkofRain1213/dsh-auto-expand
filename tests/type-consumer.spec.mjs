@@ -229,13 +229,13 @@ test('夹具与门禁不再引用这三个包（移除不是靠别处兜底）',
   }
 })
 
-// ── 完整声明清单（49 个 .d.ts，而不是两个入口）───────────────────────
+// ── 完整声明清单（79 个 .d.ts，而不是两个入口）───────────────────────
 
-test('完整声明清单程序：53 个 .d.ts 零本仓库诊断、零 TS2717', () => {
+test('完整声明清单程序：79 个 .d.ts 零本仓库诊断、零 TS2717', () => {
   const files = declarationFiles()
   // 两个公开入口之外，`lib/types/**` 里的每个声明都会被 `files: ["lib"]`
   // 原样发布。只编译两个入口会让「发布出去的其它声明坏了」无人发现。
-  assert.equal(files.length, 53,
+  assert.equal(files.length, 79,
     `lib/types 的声明清单数量变化：实际 ${files.length} 个。新增/删除声明时请同步本断言`)
   const result = runFullDeclarations()
   assert.deepEqual(result.own, [],

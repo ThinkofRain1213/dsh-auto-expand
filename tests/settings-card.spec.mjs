@@ -514,8 +514,8 @@ test('两个同值时机下拉的可访问名称包含各自标题与当前值',
   const renderer = mountCard(t)
 
   const selectorsInDom = selectors(renderer)
-  assert.equal(selectorsInDom.length, 7,
-    '七个下拉：组级时机/条件/手动行、思考时机、工具时机、隐藏查看按钮、高度范围')
+  assert.equal(selectorsInDom.length, 9,
+    '九个下拉：组级时机/条件/手动行、思考时机、工具时机、隐藏查看按钮、命令结果时机、上下文与提示时机、高度范围')
 
   const names = selectorsInDom.map(button => accessibleName(
     renderer,

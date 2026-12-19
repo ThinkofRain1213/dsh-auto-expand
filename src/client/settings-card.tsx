@@ -9,12 +9,12 @@
  * 样式严格遵循 DPG 的设置页规范（`spec/SETTINGS-SPEC.md`）：
  *  - `.stack` 包装器是必需的：官方 `detailSection` 容器给子元素 12px gap，
  *    若本卡片返回 Fragment，所有块会被塞进那个间隔；
- *  - **十二行，没有分组标题**（页面顶部已有插件名与描述）；
+ *  - **十七行、七个分组标题**（页面顶部已有插件名与描述）；
  *  - 字体两级：`.title` 13/500、`.desc` 12/400；
  *  - 行内边距 16px 0，标题↔描述 6px；
  *  - 开关用官方 `Switch`，下拉用官方 `Menu` + 自定义 anchor。
  *
- * ## 十二行按四组排列
+ * ## 十七行按七组排列
  *
  * ```
  *  1 Switch  自动展开操作组
@@ -26,9 +26,14 @@
  *  7 Switch  自动展开工具结果
  *  8 下拉    工具收起时机
  *  9 下拉    隐藏查看按钮
- * 10 下拉    自定义高度应用范围
- * 11 数字    展开高度（%）
- * 12 Switch  不限制高度
+ * 10 Switch  自动展开命令结果
+ * 11 下拉    命令结果收起时机（不含「本条完成时」）
+ * 12 Switch  自动展开上下文与提示
+ * 13 下拉    上下文与提示收起时机（不含「本条完成时」）
+ * 14 Switch  自动展开当前轮提示
+ * 15 下拉    自定义高度应用范围
+ * 16 数字    展开高度（%）
+ * 17 Switch  不限制高度
  * ```
  *
  * 同一对象的开关与时机**相邻**，读起来就是「这一层开不开、什么时候收」。
@@ -40,7 +45,7 @@
  * ## 门控逐级下推
  *
  * 1. 思考/工具都渲染在 group body **内部**，操作组折叠时不可见 →
- *    操作组开关关闭时，第 5~8 行（思考/工具的两个开关与两个时机）全部变灰；
+ *    操作组开关关闭时，思考/工具/命令/上下文的开关与时机行全部变灰；
  *    思考组因此整组失效，标题一并灰化。**工具组标题不灰化**：第 9 行
  *    「隐藏查看按钮」是独立设置、永不锁死（用户明确要求），所以工具组仍有可用设置；
  * 2. 没有自动展开就没有「什么时候收起」→ 某层开关关闭时，它自己的时机行
@@ -67,8 +72,11 @@ import {
   GROUP_HEIGHT_MODE_FIELD,
   GROUP_HEIGHT_UNLIMITED_FIELD, GROUP_HEIGHT_PERCENT_FIELD,
   INSPECT_BUTTON_HIDE_SCOPE_FIELD,
+  COMMAND_AUTO_EXPAND_FIELD, COMMAND_COLLAPSE_TIMING_FIELD,
+  CONTEXT_AUTO_EXPAND_FIELD, CONTEXT_COLLAPSE_TIMING_FIELD,
   REASONING_AUTO_EXPAND_FIELD, REASONING_COLLAPSE_TIMING_FIELD,
   TOOL_AUTO_EXPAND_FIELD, TOOL_COLLAPSE_TIMING_FIELD,
+  TURN_NOTICE_AUTO_EXPAND_FIELD,
   setAutoExpandSetting, useAutoExpandSettings, type AutoExpandSettings,
 } from './settings.ts'
 import {
@@ -515,7 +523,7 @@ function Section({ id, title, divider, gated = false, children }: {
 }
 
 /**
- * 渲染四个分组、十二个设置项。
+ * 渲染七个分组、十七个设置项。
  *
  * 没有卡片级标题：插件详情页顶部已经写着插件名和描述。
  *
@@ -597,6 +605,11 @@ export function SettingsCard({ t }: SettingsCardProps) {
   const timingOptions = COLLAPSE_TIMINGS.map(id => ({
     id, label: t(TIMING_LABEL_KEYS[id]),
   }))
+  // 新增的命令结果/上下文与提示行没有可见的「本条完成时」窗口：
+  // 静态上下文出现即完成，命令正文也要等结算后才可展开。下拉只提供后三档。
+  const rowTimingOptions = COLLAPSE_TIMINGS
+    .filter(id => id !== 'self')
+    .map(id => ({ id, label: t(TIMING_LABEL_KEYS[id]) }))
   /** 隐藏范围选项；顺序即 `INSPECT_BUTTON_HIDE_SCOPES`（从松到紧）。 */
   const scopeOptions = INSPECT_BUTTON_HIDE_SCOPES.map(id => ({
     id, label: t(SCOPE_LABEL_KEYS[id]),
@@ -751,6 +764,73 @@ export function SettingsCard({ t }: SettingsCardProps) {
           value={settings.inspectButtonHideScope}
           options={scopeOptions}
           onChange={next => { void applySetting(INSPECT_BUTTON_HIDE_SCOPE_FIELD, next) }}
+        />
+      </Section>
+
+      <Section
+        id={`${sectionId}-command`}
+        title={t('groupCommand' as SettingsKey)}
+        divider
+        gated={state.command.locked}
+      >
+        <SwitchRow
+          title={t('commandTitle' as SettingsKey)}
+          description={state.command.gatedText ? gatedByWorkGroup : t('commandDesc' as SettingsKey)}
+          checked={state.command.checked}
+          onChange={next => { void applySetting(COMMAND_AUTO_EXPAND_FIELD, next) }}
+          {...state.command.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
+        />
+        <SelectRow
+          title={t('commandTimingTitle' as SettingsKey)}
+          description={state.commandTiming.gate === 'none'
+            ? t('commandTimingDesc' as SettingsKey)
+            : timingText(state.commandTiming.gate, 'gatedByCommand')}
+          value={settings.commandCollapseTiming}
+          options={rowTimingOptions}
+          onChange={next => { void applySetting(COMMAND_COLLAPSE_TIMING_FIELD, next) }}
+          {...state.commandTiming.locked
+            ? { locked: { hint: timingText(state.commandTiming.gate, 'gatedByCommand') } }
+            : {}}
+        />
+      </Section>
+
+      <Section
+        id={`${sectionId}-context`}
+        title={t('groupContext' as SettingsKey)}
+        divider
+        gated={state.context.locked}
+      >
+        <SwitchRow
+          title={t('contextTitle' as SettingsKey)}
+          description={state.context.gatedText ? gatedByWorkGroup : t('contextDesc' as SettingsKey)}
+          checked={state.context.checked}
+          onChange={next => { void applySetting(CONTEXT_AUTO_EXPAND_FIELD, next) }}
+          {...state.context.locked ? { locked: { hint: gatedByWorkGroup } } : {}}
+        />
+        <SelectRow
+          title={t('contextTimingTitle' as SettingsKey)}
+          description={state.contextTiming.gate === 'none'
+            ? t('contextTimingDesc' as SettingsKey)
+            : timingText(state.contextTiming.gate, 'gatedByContext')}
+          value={settings.contextCollapseTiming}
+          options={rowTimingOptions}
+          onChange={next => { void applySetting(CONTEXT_COLLAPSE_TIMING_FIELD, next) }}
+          {...state.contextTiming.locked
+            ? { locked: { hint: timingText(state.contextTiming.gate, 'gatedByContext') } }
+            : {}}
+        />
+      </Section>
+
+      <Section
+        id={`${sectionId}-turn-notice`}
+        title={t('groupTurnNotice' as SettingsKey)}
+        divider
+      >
+        <SwitchRow
+          title={t('turnNoticeTitle' as SettingsKey)}
+          description={t('turnNoticeDesc' as SettingsKey)}
+          checked={state.turnNotice.checked}
+          onChange={next => { void applySetting(TURN_NOTICE_AUTO_EXPAND_FIELD, next) }}
         />
       </Section>
 

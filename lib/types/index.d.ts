@@ -30,10 +30,19 @@ export declare const TOOL_AUTO_EXPAND_FIELD = "toolAutoExpand";
 export declare const REASONING_COLLAPSE_TIMING_FIELD = "reasoningCollapseTiming";
 export declare const TOOL_COLLAPSE_TIMING_FIELD = "toolCollapseTiming";
 export declare const INSPECT_BUTTON_HIDE_SCOPE_FIELD = "inspectButtonHideScope";
-/** 三个开关的默认值：默认全开（插件的核心价值）。 */
+export declare const COMMAND_AUTO_EXPAND_FIELD = "commandAutoExpand";
+export declare const COMMAND_COLLAPSE_TIMING_FIELD = "commandCollapseTiming";
+export declare const CONTEXT_AUTO_EXPAND_FIELD = "contextAutoExpand";
+export declare const CONTEXT_COLLAPSE_TIMING_FIELD = "contextCollapseTiming";
+export declare const TURN_NOTICE_AUTO_EXPAND_FIELD = "turnNoticeAutoExpand";
+/** 现有三类开关的默认值：默认全开（插件的核心价值）。 */
 export declare const DEFAULT_GROUP_AUTO_EXPAND = true;
 export declare const DEFAULT_REASONING_AUTO_EXPAND = true;
 export declare const DEFAULT_TOOL_AUTO_EXPAND = true;
+/** 命令结果与当前轮提示默认展开；上下文与提示词默认收起，避免大段注入刷屏。 */
+export declare const DEFAULT_COMMAND_AUTO_EXPAND = true;
+export declare const DEFAULT_CONTEXT_AUTO_EXPAND = false;
+export declare const DEFAULT_TURN_NOTICE_AUTO_EXPAND = true;
 /**
  * 三维收起的默认值：`group + always + collapse`。
  *
@@ -59,6 +68,9 @@ export type CollapseTiming = typeof COLLAPSE_TIMINGS[number];
 export type ReasoningCollapseTiming = CollapseTiming;
 /** 工具的收起时机（与思考同一取值集合）。 */
 export type ToolCollapseTiming = CollapseTiming;
+/** 命令结果与上下文行的收起时机（与思考/工具共用四档）。 */
+export type CommandCollapseTiming = CollapseTiming;
+export type ContextCollapseTiming = CollapseTiming;
 /**
  * 默认时机：思考与工具**都默认「下一条操作出现时」**（`'next-call'`，
  * 2026-11-21 按用户当前配置指定）。
@@ -71,6 +83,8 @@ export type ToolCollapseTiming = CollapseTiming;
  */
 export declare const DEFAULT_REASONING_COLLAPSE_TIMING: ReasoningCollapseTiming;
 export declare const DEFAULT_TOOL_COLLAPSE_TIMING: ToolCollapseTiming;
+export declare const DEFAULT_COMMAND_COLLAPSE_TIMING: CommandCollapseTiming;
+export declare const DEFAULT_CONTEXT_COLLAPSE_TIMING: ContextCollapseTiming;
 /**
  * 「查看」按钮的隐藏范围取值，**顺序 = 下拉展示顺序 = 从松到紧**。
  *
@@ -116,6 +130,16 @@ export interface AutoExpandSettings {
     toolCollapseTiming: ToolCollapseTiming;
     /** 工具行「查看」按钮的隐藏范围。 */
     inspectButtonHideScope: InspectButtonHideScope;
+    /** 操作组内命令结果行是否自动展开。 */
+    commandAutoExpand: boolean;
+    /** 命令结果行的收起时机（与思考/工具同一取值集合）。 */
+    commandCollapseTiming: CommandCollapseTiming;
+    /** 操作组内上下文注入、系统提示词等行是否自动展开（默认关闭）。 */
+    contextAutoExpand: boolean;
+    /** 上下文与提示行的收起时机（与思考/工具同一取值集合）。 */
+    contextCollapseTiming: ContextCollapseTiming;
+    /** 当前活跃轮的唤醒与模型重试提示是否自动展开（无时机下拉）。 */
+    turnNoticeAutoExpand: boolean;
     /** 自定义高度的应用范围；旧存档缺少此字段。 */
     groupHeightMode: GroupHeightMode | undefined;
     /** 操作组是否**不限制**高度。 */
@@ -136,6 +160,11 @@ export interface Config {
     reasoningCollapseTiming: Volatile<ReasoningCollapseTiming>;
     toolCollapseTiming: Volatile<ToolCollapseTiming>;
     inspectButtonHideScope: Volatile<InspectButtonHideScope>;
+    commandAutoExpand: Volatile<boolean>;
+    commandCollapseTiming: Volatile<CommandCollapseTiming>;
+    contextAutoExpand: Volatile<boolean>;
+    contextCollapseTiming: Volatile<ContextCollapseTiming>;
+    turnNoticeAutoExpand: Volatile<boolean>;
     groupHeightMode: Volatile<GroupHeightMode | undefined>;
     groupHeightUnlimited: Volatile<boolean>;
     groupHeightPercent: Volatile<number>;
@@ -158,6 +187,11 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     reasoningCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
     toolCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
     inspectButtonHideScope: z<"off" | "all" | "current", "off" | "all" | "current", "volatile-defined">;
+    commandAutoExpand: z<boolean, boolean, "volatile-defined">;
+    commandCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
+    contextAutoExpand: z<boolean, boolean, "volatile-defined">;
+    contextCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
+    turnNoticeAutoExpand: z<boolean, boolean, "volatile-defined">;
     groupHeightMode: z<"off" | "auto-expand" | "all", "off" | "auto-expand" | "all", "volatile">;
     groupHeightUnlimited: z<boolean, boolean, "volatile-defined">;
     groupHeightPercent: z<number, number, "volatile-defined">;
@@ -172,6 +206,11 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     reasoningCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
     toolCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
     inspectButtonHideScope: z<"off" | "all" | "current", "off" | "all" | "current", "volatile-defined">;
+    commandAutoExpand: z<boolean, boolean, "volatile-defined">;
+    commandCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
+    contextAutoExpand: z<boolean, boolean, "volatile-defined">;
+    contextCollapseTiming: z<"group" | "self" | "next-call" | "next-node", "group" | "self" | "next-call" | "next-node", "volatile-defined">;
+    turnNoticeAutoExpand: z<boolean, boolean, "volatile-defined">;
     groupHeightMode: z<"off" | "auto-expand" | "all", "off" | "auto-expand" | "all", "volatile">;
     groupHeightUnlimited: z<boolean, boolean, "volatile-defined">;
     groupHeightPercent: z<number, number, "volatile-defined">;

@@ -310,6 +310,66 @@ export function latestStartedAnchorOf(
   return latest
 }
 
+/**
+ * 组内某一类可展开行的最新 anchorSeq。
+ *
+ * 新增的 context/system-prompt 与 command/compaction 行没有「assistant-step /
+ * tool-call 的已开始」语义，不能用 {@link latestStartedAnchorOf} 的坐标范围
+ * 比较：context 的 anchor 是输入事件 seq，system-prompt 锚定请求前，通常小于
+ * 后续 assistant-step 的 firstVisibleSeq；反之只有命令/上下文时该坐标又为
+ * undefined，会让所有行都判「最新」。因此每类行只在本类内部比较「谁是最新
+ * 一条」，既能让后续同类行取代前一条，也不会被无关类别的锚点误收。
+ * @param members - 组内成员引用。
+ * @param nodeOf - 按 key 取快照节点。
+ * @param kinds - 参与本类比较的 ChatNode kind 集合。
+ * @returns 本类最新 anchorSeq；本类尚无成员时为 undefined。
+ */
+function latestAnchorOfKinds(
+  members: readonly MemberKeyReference[],
+  nodeOf: (key: string) => unknown,
+  kinds: ReadonlySet<string>,
+): number | undefined {
+  let latest: number | undefined
+  for (const member of members) {
+    const node = nodeOf(member.key)
+    if (node === null || typeof node !== 'object') continue
+    const record = node as { readonly kind?: unknown; readonly anchorSeq?: unknown }
+    if (typeof record.kind !== 'string' || !kinds.has(record.kind)) continue
+    if (typeof record.anchorSeq !== 'number') continue
+    if (latest === undefined || record.anchorSeq > latest) latest = record.anchorSeq
+  }
+  return latest
+}
+
+const CONTEXT_ANCHOR_KINDS = new Set(['context', 'system-prompt'])
+const COMMAND_ANCHOR_KINDS = new Set(['command', 'manual-compaction', 'compaction'])
+
+/**
+ * 组内上下文/系统提示类行（context、system-prompt）的最新 anchorSeq。
+ * @param members - 组内成员引用。
+ * @param nodeOf - 按 key 取快照节点。
+ * @returns 最新同类 anchorSeq；无成员时为 undefined（由行判据 fail-open）。
+ */
+export function latestContextAnchorOf(
+  members: readonly MemberKeyReference[],
+  nodeOf: (key: string) => unknown,
+): number | undefined {
+  return latestAnchorOfKinds(members, nodeOf, CONTEXT_ANCHOR_KINDS)
+}
+
+/**
+ * 组内命令结果类行（command、manual-compaction、compaction）的最新 anchorSeq。
+ * @param members - 组内成员引用。
+ * @param nodeOf - 按 key 取快照节点。
+ * @returns 最新同类 anchorSeq；无成员时为 undefined（由行判据 fail-open）。
+ */
+export function latestCommandAnchorOf(
+  members: readonly MemberKeyReference[],
+  nodeOf: (key: string) => unknown,
+): number | undefined {
+  return latestAnchorOfKinds(members, nodeOf, COMMAND_ANCHOR_KINDS)
+}
+
 /** {@link autoOpenFor} 的输入。 */
 export interface CollapseTimingInput {
   /** 收起时机。 */

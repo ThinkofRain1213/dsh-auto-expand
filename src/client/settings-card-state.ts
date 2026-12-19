@@ -1,8 +1,9 @@
 /**
- * 设置卡片十二行的状态推导：四个开关 + 七个下拉 + 一个数字输入。
+ * 设置卡片十七行的状态推导：七个开关 + 九个下拉 + 一个数字输入。
  *
  * 具体为：操作组（1 开关 + 组级收起三维 3 下拉）、思考（1 开关 + 1 下拉）、
- * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、高度（1 数字 + 1 开关 + 1 范围下拉）。
+ * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、命令结果（1 开关 + 1 下拉）、
+ * 上下文与提示（1 开关 + 1 下拉）、当前轮提示（1 开关）、高度（1 数字 + 1 开关 + 1 范围下拉）。
  *
  * 单独成模块的理由与 `settings-write.ts` / `scroll-align.ts` 相同：这是有分支的
  * 判定逻辑，必须能被直接断言。设置卡片的 DOM 渲染需要 React 与 slot 运行时，
@@ -32,6 +33,9 @@ export interface SwitchValues {
   readonly groupAutoExpand: boolean
   readonly reasoningAutoExpand: boolean
   readonly toolAutoExpand: boolean
+  readonly commandAutoExpand: boolean
+  readonly contextAutoExpand: boolean
+  readonly turnNoticeAutoExpand: boolean
   /** 高度值：是否**不限制**高度。 */
   readonly groupHeightUnlimited: boolean
   /** 高度的应用范围：`off | auto-expand | all`（顺序即设置页下拉顺序）。 */
@@ -126,7 +130,7 @@ export interface GatedSwitchRowState {
   readonly locked: boolean
 }
 
-/** 整张卡片的十二行状态。 */
+/** 整张卡片的十七行状态。 */
 export interface SettingsCardState {
   readonly workGroup: SwitchRowState
   /**
@@ -148,6 +152,14 @@ export interface SettingsCardState {
   readonly reasoningTiming: SelectRowState
   readonly tool: SwitchRowState
   readonly toolTiming: SelectRowState
+  /** 命令结果组：开关与时机都随操作组总开关/自身开关门控。 */
+  readonly command: SwitchRowState
+  readonly commandTiming: SelectRowState
+  /** 上下文与提示词组：默认关闭，但门控规则与命令/思考/工具相同。 */
+  readonly context: SwitchRowState
+  readonly contextTiming: SelectRowState
+  /** 当前轮提示：组外独立行，不受操作组总开关影响，无时机下拉。 */
+  readonly turnNotice: SwitchRowState
   /** 隐藏查看按钮（P9）。**永不锁死**，与其它行不同。 */
   readonly inspectScope: SelectRowState
   /**
@@ -196,12 +208,12 @@ export interface SettingsCardState {
 }
 
 /**
- * 推导十二行的渲染状态。
+ * 推导十七行的渲染状态。
  *
  * 七条规则：
  *
  *  1. **操作组开关永不被锁**。它是这组设置里唯一能独立决策的一层；
- *  2. **操作组关闭 → 思考/工具开关被锁**。它们确实不会生效；
+ *  2. **操作组关闭 → 思考/工具/命令结果/上下文与提示开关被锁**。它们确实不会生效；
  *  3. **开关关闭 → 该层的时机行被锁**，且锁定原因记为 `own`；操作组关闭时
  *     记为 `workGroup`（优先），这样描述里点名的是最近的那一层的控制者；
  *  4. **组级三维逐级门控**：总开关关闭 → 三行全锁（`workGroup`）；时机为
@@ -216,7 +228,7 @@ export interface SettingsCardState {
  *     根本不带值（渲染层直接读设置），所以锁定无从抹掉用户的选择。
  *
  * @param values - 当前设置（开关 + 组级收起前两维 + 高度应用范围）。
- * @returns 十二行各自的渲染状态。
+ * @returns 十七行各自的渲染状态。
  */
 export function deriveSettingsCardState(values: SettingsCardValues): SettingsCardState {
   // 开关行的锁定条件：都渲染在 group body 内部，操作组不开就无从生效。
@@ -233,6 +245,8 @@ export function deriveSettingsCardState(values: SettingsCardValues): SettingsCar
   }
   const reasoningGate = timingGate(values.reasoningAutoExpand)
   const toolGate = timingGate(values.toolAutoExpand)
+  const commandGate = timingGate(values.commandAutoExpand)
+  const contextGate = timingGate(values.contextAutoExpand)
   /**
    * 组级三维的第一道门：总开关。三行都渲染在操作组分组里，总开关关闭时
    * 整组设置都不生效。
@@ -287,6 +301,23 @@ export function deriveSettingsCardState(values: SettingsCardValues): SettingsCar
       gatedText: innerLocked,
     },
     toolTiming: { locked: toolGate !== 'none', gate: toolGate },
+    command: {
+      checked: values.commandAutoExpand,
+      locked: innerLocked,
+      gatedText: innerLocked,
+    },
+    commandTiming: { locked: commandGate !== 'none', gate: commandGate },
+    context: {
+      checked: values.contextAutoExpand,
+      locked: innerLocked,
+      gatedText: innerLocked,
+    },
+    contextTiming: { locked: contextGate !== 'none', gate: contextGate },
+    turnNotice: {
+      checked: values.turnNoticeAutoExpand,
+      locked: false,
+      gatedText: false,
+    },
     // 隐藏查看按钮：**永不锁死**（用户明确要求它是独立设置）。
     //
     // 但「运行中隐藏」这一档依赖自动展开：`enabled = 工具开关 && 组展开 && 组自动`

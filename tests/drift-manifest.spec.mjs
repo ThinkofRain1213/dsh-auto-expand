@@ -148,7 +148,7 @@ test('清单引用的包都在 PACKAGES 里声明了版本与源码根', () => {
   for (const [name, info] of Object.entries(PACKAGES)) {
     assert.match(name, /^@deepseek-ai\//, `包名不合法：${name}`)
     assert.match(info.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, `${name} 的版本号不合法：${info.version}`)
-    assert.match(info.sourceRoot, /^packages\/client\/[a-z-]+\/src(?:\/client)?$/,
+    assert.match(info.sourceRoot, /^packages\/(?:client|extensions)\/[a-z-]+\/src(?:\/client)?$/,
       `${name} 的 sourceRoot 不合法：${info.sourceRoot}`)
     assert.ok(Object.values(PACKAGE_ALIASES).includes(name), `${name} 没有对应的包短名`)
   }

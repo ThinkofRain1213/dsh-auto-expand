@@ -59,7 +59,8 @@ const IGNORED_ENTRIES = new Set(['node_modules', 'temp', 'backups'])
 /**
  * 从构建产物里取出所有 CSS Module 类名。
  *
- * 产物把编译后的 CSS 存成一个 JS 字符串常量，类名形如 `[hash]_[local]`：
+ * 产物把编译后的 CSS 存成 JS 字符串常量（旧预设的 `const css = "..."` 或
+ * rc.4 元数据的 `text: () => "..."`），类名形如 `[hash]_[local]`：
  * hash 是 6~8 位（大小写字母、数字、`-`、`_`），local 以字母开头。
  * 只在 CSS 文本里扫，不扫整个 bundle —— 后者会把普通标识符也匹配进来。
  * @param {string} file - `lib/client.js` 的路径。
@@ -78,6 +79,20 @@ export function classNamesOf(file) {
     let text
     try {
       text = JSON.parse(literal[2])
+    } catch {
+      continue
+    }
+    for (const m of text.matchAll(/\.([A-Za-z0-9_-]{6,8})_([A-Za-z][A-Za-z0-9]*)/g)) {
+      names.add(`${m[1]}_${m[2]}`)
+    }
+  }
+  // rc.4：CSS 只在模块注册的 meta.stylesheets 里，由 renderer 安装。
+  // 不执行产物，直接从 `text: () => "<css>"` 的字符串字面量取样式文本；
+  // 本插件把资源全部内联成 data URL，因此这里始终是单个字符串字面量。
+  for (const literal of source.matchAll(/text:\s*\(\)\s*=>\s*("(?:[^"\\]|\\.)*")/g)) {
+    let text
+    try {
+      text = JSON.parse(literal[1])
     } catch {
       continue
     }

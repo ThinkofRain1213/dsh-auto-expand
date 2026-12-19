@@ -8,8 +8,8 @@
  * 克隆组件需要与官方完全一致的 props 形状，而官方没有导出这些组件的
  * 具体 props 类型（它们从 `ChatFlowSlotProps` 推导）。
  */
-import type { ChatFileMentions, ChatNodeHookContext, ChatNodeOwnerProps, ChatFlowSlotProps, ChatNodeViewProps, ChatViewSlotProps, UsePresentation, UseDisclosure, UseChatNodeTurnData, PresentationInjected, TurnTailOwnerProps, UseGroupAction } from '@deepseek-ai/dsh-client-ui-chat/client';
-export type { ChatFileMentions, ChatNodeHookContext, ChatNodeOwnerProps, ChatFlowSlotProps, ChatNodeViewProps, ChatViewSlotProps, UsePresentation, UseDisclosure, UseChatNodeTurnData, PresentationInjected, TurnTailOwnerProps, UseGroupAction, };
+import type { ChatFileMentions, ChatNodeHookContext, ChatNodeOwnerProps, ChatFlowSlotProps, ChatNodeViewProps, ChatViewSlotProps, UsePresentation, UseDisclosure, UseChatNodeTurnData, TurnTailOwnerProps, UseGroupAction } from '@deepseek-ai/dsh-client-ui-chat/client';
+export type { ChatFileMentions, ChatNodeHookContext, ChatNodeOwnerProps, ChatFlowSlotProps, ChatNodeViewProps, ChatViewSlotProps, UsePresentation, UseDisclosure, UseChatNodeTurnData, TurnTailOwnerProps, UseGroupAction, };
 /**
  * 用户内容相关的类型。官方从 `ui-conversation` 导出，但 pending bubble
  * 需要的几个类型在 chat 包的 `contract/slots.ts` 里重新导出过，这里

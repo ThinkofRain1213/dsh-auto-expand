@@ -1,4 +1,4 @@
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { ChatViewSlotProps, UsePresentation } from '../contract/slots.ts';
 /** `AutoReasoningRow` 的 props。 */
 export interface AutoReasoningRowProps {

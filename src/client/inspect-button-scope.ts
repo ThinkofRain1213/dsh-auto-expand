@@ -7,13 +7,13 @@
  *
  * | 位置 | 判据 |
  * |---|---|
- * | `ToolRow.tsx:357`（通用工具行） | `inspect !== undefined` |
+ * | `ToolRow.tsx:448-450`（通用工具行） | `inspect !== undefined` |
  * | `QuestionToolRow.tsx:57`（提问行） | `inspect !== undefined` |
- * | `bash-sample.tsx:158`（bash 示例行） | `inspect !== undefined` |
- * | `ToolRow.tsx:325` → `ToolDetails` 的 `hasInspect` | 同上 |
- * | `ToolRow.module.css:126` 的 `.inspectButton` 占位 | 同上（不渲染则行高消失） |
+ * | `bash-sample.tsx:128`（bash 示例行） | `inspect !== undefined` |
+ * | `ToolRow.tsx:416` → `ToolDetails` 的 `hasInspect` | 同上 |
+ * | `InspectButton.module.css` 的占位 | 同上（不渲染则行高消失） |
  *
- * 而 `inspect` 由 `ToolCallTree.tsx:38` 从 props 的 `inspectCall` 派生：
+ * 而 `inspect` 由 `ToolCallTree.tsx:41` 从 props 的 `inspectCall` 派生：
  *
  * ```ts
  * inspect: inspectCall === undefined ? undefined : () => { inspectCall(callId) }

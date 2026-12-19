@@ -3,11 +3,24 @@
  *
  * 克隆自 `ui-plugin-manager:slot-contract.ts` 的 `plugins.bundle.config`
  * 槽位声明（只摘取一个槽位）。上游：
- * `@deepseek-ai/dsh-client-ui-plugin-manager@0.2.2-rc.1`，commit 66491b05e3。
+ * `@deepseek-ai/dsh-client-ui-plugin-manager@0.3.0-rc.4`，commit 22a53e17f6。
  *
  * `plugins.bundle.config` 由 `@deepseek-ai/dsh-client-ui-plugin-manager`
  * 通过 declaration merging 合并进 `SlotMap`。这个槽位的 `owner` 是官方
  * `PluginConfigViewProps`。
+ *
+ * ## rc.4 核对
+ *
+ * - 槽位仍声明在 `ui-plugin-manager/src/client/slot-contract.ts:174`，形状仍为
+ *   `{ kind: 'keyed'; scope: 'root'; owner: PluginConfigViewProps }`；
+ *   `PluginConfigViewProps`（`view` / `form`）rc.2→rc.4 未变。
+ * - rc.4 把 `SlotMap` / `LocaleNamespaceMap` 的模块增强目标迁到
+ *   `@deepseek-ai/dsh-client-ui-slots/client`：接口词法上声明在
+ *   `ui-slots/src/client/index.ts`（`SlotMap` 第 26 行），仓库内所有上游包都改在
+ *   `/client` 上做 `declare module`（见 `ui-slots/tests/module-augmentation.client.spec.ts`）。
+ *   本文件同步只增强 `/client`，与 `ui-plugin-manager` 自己的增强落在同一模块符号上。
+ * - rc.4 新增的 `plugins.item.control`、`plugins.tab` 的 `openPage` / `closePage` 等
+ *   槽位与字段本插件不使用，不镜像（保持最小接口）。
  *
  * ## 为什么是 type-only 导入官方类型，而不是本地镜像
  *
@@ -36,15 +49,15 @@
  * 一起守住）。
  */
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /**
      * 某个 bundle 自己的配置区，按 bundle 包名分派，渲染在该 bundle 页面上
-     * 「描述」与「包含的组件」之间（仅 `view: 'page'`）。
+     * 「描述」与「行（rows）」之间（仅 `view: 'page'`）。
      *
-     * 上游定义：`ui-plugin-manager/src/client/slot-contract.ts`。
+     * 上游定义：`ui-plugin-manager/src/client/slot-contract.ts:174`（0.3.0-rc.4）。
      */
     'plugins.bundle.config': {
       kind: 'keyed'

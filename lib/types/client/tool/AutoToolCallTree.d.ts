@@ -13,6 +13,10 @@
  * 因此 toolview 的 keyed 分派、`GenericToolCard` fallback、`SubCalls` 递归
  * 全部仍是官方代码，**不需要克隆 `ui-tool` 的任何文件**。
  *
+ * 上游版本：`@deepseek-ai/dsh-client-ui-tool@0.3.0-rc.4`，commit 22a53e17f6。
+ * 包裹契约以 `ui-tool/src/client/tool/ToolCallTree.tsx` 与
+ * `ui-tool/src/client/contract/slots.ts`（`ToolTreeProps`）为准。
+ *
  * ## 为什么必须包裹而不是重新注册
  *
  * `SlotCore.register` 拒绝为已声明的子 slot 再声明一次（`tool.call.toolview`），
@@ -56,16 +60,62 @@
  * ## P9：覆盖 `inspectCall`（第二个被覆盖的 prop）
  *
  * 官方工具行的「查看」按钮由 `inspect !== undefined` 一个信号决定，而 `inspect`
- * 由 `ToolCallTree` 从 props 的 `inspectCall` 派生。包裹层因此按用户设置决定
- * **是否把 `inspectCall` 透传下去**：置空后，三个按钮（`ToolRow` /
- * `QuestionToolRow` / `bash-sample`）、`ToolDetails` 给按钮让位的 88px 内边距、
- * 以及按钮预留的那一行高度会**一起**消失——不改 CSS，不克隆 `ToolRow`。
+ * 由 `ToolCallTree` 从 props 的 `inspectCall` 派生（rc.4 `ToolCallTree.tsx:41`）。
+ * 包裹层因此按用户设置决定**是否把 `inspectCall` 透传下去**：置空后，
+ * `ToolRow`（含 rc.4 新增的 `SourceCodeRow` 程序源码行）、`QuestionToolRow`、
+ * `bash-sample` 上的 `InspectButton`（`ToolRow.tsx:448-450` 等）、`ToolDetails`
+ * 给按钮让位的 88px 内边距（`ToolRow.tsx:416` 的 `hasInspect` →
+ * `ToolDetails.module.css` 的 `[data-inspect]`），以及按钮预留的那一行高度会
+ * **一起**消失——不改 CSS，不克隆 `ToolRow`。
  *
  * ⚠️ 上游的「查看」按钮只出现在**展开内容**分支里
- * （`ui-tool/src/client/tool/components/ToolRow.tsx:357-368`：按钮位于
- * `open ? (…) : undefined` 的展开臂内部），收起时它本就不渲染。因此
+ * （`ui-tool/src/client/tool/components/ToolRow.tsx:337-457`：`expandedContent`
+ * 是 `open ? (…) : undefined`，按钮位于展开臂内部；`QuestionToolRow.tsx:57`、
+ * `bash-sample.tsx:128` 同样在 `open` 的门内），收起时它本就不渲染。因此
  * 「收起后交回官方 `inspectCall`」不会凭空多出按钮——这是 M-3 驳回
  * per-row expanded 的依据。判据（`inspect-button-scope.ts`）保持现状。
+ *
+ * rc.4 把按钮抽成 `@deepseek-ai/dsh-client-ui-primitives/client` 的
+ * `InspectButton`，悬停显隐改由 `[data-inspect-scope]:hover` 驱动
+ * （`InspectButton.module.css:29-32`，各工具行根节点加 `data-inspect-scope`）。
+ * 这只是样式归属变化：是否渲染仍只由 `inspect !== undefined` 决定，空函数
+ * 仍会造出可见但无反应的按钮，所以 `inspectCallFor` 的语义不变。
+ *
+ * ## rc.4：程序/代码行（`ProgramCallBranch`）
+ *
+ * rc.4 的 `ToolCallTree.tsx` 把 `run_code` / `cua_run_code` 归为 `code`
+ * （`models/tool-call-model.ts` 的 `TOOL_VARIANTS`），并在 `ToolCallBranch`
+ * 外面多包一层 `ProgramCallBranch`（`ToolCallTree.tsx:130-141`）：
+ *
+ * - 程序头行**自己**调用 `useDisclosure()`（`ToolCallTree.tsx:134`），
+ *   `expanded = programCallsOpen || opened`；
+ * - `usePresentation(policy => policy.programCallsOpen)` 由官方 `ToolCallTree`
+ *   自己从 props 读取（`ToolCallTree.tsx:231`）；`programCallsOpen` 只对
+ *   verbose 工作详情模式为 `true`（`ui-chat/src/client/presentation-policy.ts:52-59`），
+ *   此时官方强制程序头行展开且不可折叠（`collapsible={!programCallsOpen}`）；
+ * - 程序头行展开时 `children` 才挂载：程序自身的 toolview（`SourceCodeRow` →
+ *   `ToolRow`）与 `SubCallList` 的子调用行，它们各自照常调用 `useDisclosure()`。
+ *
+ * 本包裹层在 rc.4 不需要额外适配，契约仍然成立：
+ *
+ * - `ToolCallTree` 仍从 props 接收 `useDisclosure` 并层层透传（`ProgramCallBranch`
+ *   `:195`、`ToolCallBranch` `:166/:179`、`SubCallList` → `ToolCallBranch`、
+ *   根节点 `:241`）。`ProgramCallBranch` 渲染在包裹层的
+ *   `ToolRowContext.Provider` 之内，`GroupOpenContext` /
+ *   `DisclosureResetContext` 在更外层，因此它调用的是插件的
+ *   `useAutoToolDisclosure`：无参、每次调用独立状态（由 `useId` 各自登记）、
+ *   共享根节点的 `step/anchorSeq/started/done`，并照常参与
+ *   manual-row-registry、四时机与 Turn reset。程序头行因此和源码行、子调用行
+ *   一起自动展开/收起；用户手动点击头行只覆盖头行自己的 disclosure。
+ * - `usePresentation` 经 `{...props}` 原样透传给官方，包裹层不读取、不覆盖，
+ *   所以官方 verbose 模式的「程序行强制展开」语义保持原样；插件仍决定内层
+ *   toolview / 子调用行各自的自动展开。
+ * - `inspectCall` 仍只在 `ToolCall`（`ToolCallTree.tsx:41`）由
+ *   `inspectCall === undefined` 派生为 `inspect`，再经 `ToolCallBranch` /
+ *   `SubCallList` 传给每个 `ToolCall`（含 `SourceCodeRow` 与子调用行）；
+ *   程序头行 `ProgramCallRow` 本身没有查看按钮。因此在根 props 上置空
+ *   `inspectCall` 后，程序源码行与子调用行的 `InspectButton` 一样被隐藏，
+ *   机制未被 rc.4 的 `InspectButton` 抽离或 `data-inspect-scope` 改变。
  *
  * 判据见 `../inspect-button-scope.ts`。
  */

@@ -305,3 +305,27 @@ test('查看按钮契约：运行中按档位隐藏，收起后交回官方', ()
   mount(startNode(), { ...CURRENT_GROUP, latestStep: 6 }, original)
   assert.equal(captured.inspectCall, original, '行已收起 → 交回官方回调')
 })
+
+test('rc.4 程序行：同一 ToolCallTree 内的多次 useDisclosure 都使用插件自动判据', () => {
+  useTiming('next-call')
+  let first
+  let second
+  const ProgramWrapped = makeAutoToolCallTree(function ProgramInner(props) {
+    // rc.4 的 ProgramCallBranch 在根节点 useDisclosure 之外再调用一次。
+    first = props.useDisclosure()
+    second = props.useDisclosure()
+    return null
+  })
+  let renderer
+  TestRenderer.act(() => {
+    renderer = TestRenderer.create(React.createElement(
+      GroupOpenContext.Provider,
+      { value: { ...CURRENT_GROUP, rowResetVersion: 0 } },
+      React.createElement(ProgramWrapped, { node: startNode() }),
+    ))
+  })
+  assert.equal(first.expanded, true, '程序根调用应自动展开')
+  assert.equal(second.expanded, true, '程序头行的额外 hook 也应自动展开')
+  assert.equal(typeof second.toggle, 'function')
+  TestRenderer.act(() => { renderer.unmount() })
+})

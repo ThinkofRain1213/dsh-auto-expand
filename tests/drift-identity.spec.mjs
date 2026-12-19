@@ -142,7 +142,7 @@ test('resolveSource 拼接到包的 sourceRoot 之下', () => {
   const resolved = resolveSource('ui-primitives:settings-form/fields.module.css', '/checkout')
   assert.equal(resolved.pkg, '@deepseek-ai/dsh-client-ui-primitives')
   assert.equal(resolved.relative, 'settings-form/fields.module.css')
-  assert.match(resolved.path, /(?:^|[\\/])checkout[\\/]packages[\\/]client[\\/]ui-primitives[\\/]src[\\/]settings-form[\\/]fields\.module\.css$/)
+  assert.match(resolved.path, /(?:^|[\\/])checkout[\\/]packages[\\/]client[\\/]ui-primitives[\\/]src[\\/]client[\\/]settings-form[\\/]fields\.module\.css$/)
 })
 
 test('locale 来源解析到 locale 包的 client/index.ts', () => {

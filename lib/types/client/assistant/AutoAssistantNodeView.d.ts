@@ -1,12 +1,12 @@
-import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots';
-import type { ChatFileMentions, ChatNodeViewProps, ContextMenuHook, PresentationInjected, TurnTailOwnerProps } from '../contract/slots.ts';
+import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client';
+import type { ChatFileMentions, ChatNodeViewProps, ContextMenuHook, TurnTailOwnerProps } from '../contract/slots.ts';
 /**
  * 官方 `AssistantNodeInjected` 的本插件对应物。
  *
  * 上游 rc.1 起 `fileMentions` 多了一个 `getFileTriggerProps` 参数（右键菜单
  * 手势绑定），而 `resolveFilePath` 负责把记录里的路径解析成 Host 路径。
  */
-export interface AutoAssistantNodeInjected extends PresentationInjected {
+export interface AutoAssistantNodeInjected {
     /** 按当前 Session 目录解析路径。 */
     resolveFilePath: (path: string) => string;
     /** 解析收尾 Turn 的文件提及，附带普通文件手势回调。 */

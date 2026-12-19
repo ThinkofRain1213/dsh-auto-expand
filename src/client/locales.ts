@@ -23,8 +23,18 @@
  * - 中文一律「操作组」，英文一律 `process group`；
  * - 三个开关的标题动词统一为「自动展开」/ `Auto-expand`；
  * - 时机的四个选项，思考与工具**共用同一套文案**。
+ *
+ * ## 上游契约（`@deepseek-ai/dsh-client-ui-slots@0.3.0-rc.4`，commit 22a53e17f6）
+ *
+ * `LocaleNamespaceMap` 词法上声明在 `@deepseek-ai/dsh-client-ui-slots/client`
+ * （`ui-slots/src/client/index.ts:39`，入口模块直接声明而不经 re-export，才能被
+ * `declare module` 合并）。rc.4 把仓库内所有增强目标从包根迁到 `/client`：
+ * `ui-slots` 自己的测试 `module-augmentation.client.spec.ts` 明确只在 `/client`
+ * 上做 `SlotMap` 增强，`locale/src/client/index.ts` 对 `LocaleNamespaceMap.common`
+ * 的增强也已改为 `/client`。本文件因此只增强 `/client`（见文件末尾）。
+ * 文案键与 `SETTINGS_NS` 不涉及上游 rc.4 变更。
  */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** 设置卡片的 locale 命名空间。 */
 export const SETTINGS_NS = 'autoExpand'
@@ -210,7 +220,7 @@ export const en = {
 /** 本命名空间的文案键。 */
 export type SettingsKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** 本插件设置卡片的文案。 */
     autoExpand: SettingsKey

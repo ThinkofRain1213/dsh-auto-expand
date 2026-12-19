@@ -1,7 +1,7 @@
 /**
- * 克隆自 `chat/ReasoningRow.tsx`（102 行）。
+ * 克隆自 `chat/ReasoningRow.tsx`（112 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
  *
  * 修改点（两处）：
  *   - `useDisclosure()` → `useRegisteredAutoDisclosure(autoOpenFor(...), resetVersion)`（可配置的收起时机与手动行登记）；
@@ -21,8 +21,8 @@
  *   - `running` 的无障碍播报
  */
 import { memo, useContext, useMemo } from 'react'
-import { DisclosureRow, IconThinkOutlineRegular, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import { DisclosureRow, IconThinkOutlineRegular, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ChatViewSlotProps, UsePresentation } from '../contract/slots.ts'
 import { useRegisteredAutoDisclosure } from '../manual-row-registry.ts'
 import { useDisclosureResetVersion } from '../disclosure-reset-context.ts'

@@ -1,7 +1,7 @@
 /**
  * 克隆自 `chat/use-process-scroll.ts`（88 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
  *
  * 修改点（三处，其余逐字保留）：
  *   1. `sync` 的 resize 分支不再用当次几何重判跟随意图。
@@ -45,7 +45,7 @@ interface ScrollEdges {
  *   首帧为假时 body 不存在，观察器与定位都必须等到它变真。
  * @returns 边缘渐变、DOM 事件绑定、一次性定位意图的登记，以及立即兑现它的校准。
  */
-export declare function useProcessScroll(bodyRef: RefObject<HTMLDivElement>, contentRef: RefObject<HTMLDivElement>, open: boolean, grouped: boolean, bodyReady: boolean): {
+export declare function useProcessScroll(bodyRef: RefObject<HTMLDivElement | null>, contentRef: RefObject<HTMLDivElement | null>, open: boolean, grouped: boolean, bodyReady: boolean): {
     edges: ScrollEdges;
     events: Pick<DOMAttributes<HTMLDivElement>, 'onScroll' | 'onWheel' | 'onTouchStart' | 'onPointerDown' | 'onKeyDown'>;
     initialize: (position: 'top' | 'bottom') => void;

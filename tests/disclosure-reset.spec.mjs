@@ -107,7 +107,8 @@ registerHooks({
    * @returns {object} 加载结果。
    */
   load(url, context, nextLoad) {
-    if (url.endsWith('/dsh-client-ui-primitives/lib/index.js')) {
+    if (url.endsWith('/dsh-client-ui-primitives/lib/client.js')
+      || url.endsWith('/dsh-client-ui-primitives/lib/index.js')) {
       return { format: 'module', source: PRIMITIVES_DOUBLE, shortCircuit: true }
     }
     if (url.endsWith('/dsh-client-store/lib/index.js')) {
@@ -122,7 +123,7 @@ registerHooks({
 
 // 必须在 `registerHooks` 之后动态导入：静态导入的整个图在求值前就完成链接。
 const { createSnapshotStore } = await import('@deepseek-ai/dsh-client-store')
-const { DisclosureRow } = await import('@deepseek-ai/dsh-client-ui-primitives')
+const { DisclosureRow } = await import('@deepseek-ai/dsh-client-ui-primitives/client')
 const { AutoReasoningRow } = await import('../src/client/assistant/AutoReasoningRow.tsx')
 const { DisclosureResetContext, useDisclosureResetVersion } = await import(
   '../src/client/disclosure-reset-context.ts'
@@ -467,10 +468,13 @@ function seatProps() {
       data: { step: 1, status: 'settled', blocks: [] },
     }),
     useChatNodeProcess: () => undefined,
-    usePresentation: selector => selector({ foldCompletedTurns: true, foldedReplies: 'none' }),
+    usePresentation: selector => selector({
+      foldCompletedTurns: true, foldedReplies: 'none', stepGrouping: 'collapsed', programCallsOpen: false,
+    }),
     cwd: '/tmp',
     openFile: () => {},
     inspectCall: () => {},
+    inspectRequest: () => {},
     forkAt: () => {},
     loadImage: () => {},
     useStore: selector => selector({ turnProcesses: [] }),
@@ -502,5 +506,30 @@ test('生产供给点：AutoNodeSeat 把既有 disclosureReset 供给 renderSlot
   })
   assert.equal(seatSupply.version, 1,
     '递增既有 store 必须通知 renderSlot 子树（删除或错接 Provider 会退回默认 0）')
-  renderer.unmount()
+  TestRenderer.act(() => { renderer.unmount() })
+})
+
+test('rc.4：AutoNodeSeat 把 usePresentation 送入 hookContext 并透传 inspectRequest / stepRunsGrouped', () => {
+  const seen = {}
+  const inspectRequest = () => {}
+  const props = {
+    ...seatProps(),
+    inspectRequest,
+    renderSlot: (slot, owner, options) => {
+      seen.slot = slot
+      seen.owner = owner
+      seen.options = options
+      return null
+    },
+  }
+  let renderer
+  TestRenderer.act(() => { renderer = TestRenderer.create(React.createElement(AutoNodeSeat, props)) })
+  assert.equal(seen.slot, 'conversation.chat.node')
+  assert.equal(typeof seen.options.hookContext.usePresentation, 'function',
+    'rc.4 官方 node renderer 依赖 hookContext.usePresentation，缺失会在运行时抛错')
+  assert.equal(seen.owner.inspectRequest, inspectRequest,
+    'rc.4 Retry 行需要 inspectRequest 原样透传')
+  assert.equal(seen.owner.stepRunsGrouped, true,
+    'rc.4 行尺寸需要槽位计算的 stepRunsGrouped')
+  TestRenderer.act(() => { renderer.unmount() })
 })

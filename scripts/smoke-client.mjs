@@ -79,7 +79,7 @@ const BOUNDARY_SOURCE_MARKERS = ['withInnerFallback', 'InnerFallbackBoundary']
 export const PLATFORM_MODULES = [
   'react',
   'react/jsx-runtime',
-  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
   '@deepseek-ai/dsh-client-store',
 ]
 
@@ -280,6 +280,7 @@ export function createPlatformStubs() {
     'TextShimmer',
     'Tooltip',
     'IconAgentPresetOutlineRegular',
+    'IconAgentsOutlineRegular',
     'IconApiOutlineRegular',
     'IconBrowseOutlineRegular',
     'IconCheckOutlineRegular',
@@ -332,7 +333,7 @@ export function createPlatformStubs() {
   const modules = {
     'react': guardExports('react', react),
     'react/jsx-runtime': guardExports('react/jsx-runtime', jsxRuntime),
-    '@deepseek-ai/dsh-client-ui-primitives': guardExports('@deepseek-ai/dsh-client-ui-primitives', primitives),
+    '@deepseek-ai/dsh-client-ui-primitives/client': guardExports('@deepseek-ai/dsh-client-ui-primitives/client', primitives),
     '@deepseek-ai/dsh-client-store': guardExports('@deepseek-ai/dsh-client-store', store),
   }
 
@@ -543,7 +544,7 @@ export function makeFakeCtx(options = {}) {
 /**
  * 在受控 sandbox 里执行 client bundle，取出 `__ModuleLoader__` 定义。
  * @param {string} source - bundle 源码。
- * @returns {{ id: string, factory: Function } | undefined} loader 定义。
+ * @returns {{ id: string, factory: Function, meta?: Function } | undefined} loader 定义。
  */
 export function loadClientBundle(source) {
   let loaded
@@ -651,6 +652,31 @@ export async function runSmoke(options = {}) {
     }
     facts.id = loaded.id
     check(loaded.id === 'dsh-auto-expand', `loader id 不符：${loaded.id}`)
+    // rc.4 样式由 renderer 根据模块注册元数据安装；factory 不再自己创建 style。
+    check(typeof loaded.meta === 'function', '模块未注册 meta()，rc.4 renderer 无法安装样式')
+    let stylesheets
+    try {
+      stylesheets = typeof loaded.meta === 'function' ? loaded.meta().stylesheets : undefined
+    } catch (error) {
+      check(false, `meta() 抛错：${error instanceof Error ? error.message : String(error)}`)
+    }
+    const sheets = Object.entries(stylesheets ?? {})
+    check(sheets.length > 0, 'meta().stylesheets 为空，样式将不会由 renderer 安装')
+    facts.stylesheetCount = sheets.length
+    for (const [sheetPath, descriptor] of sheets) {
+      check(sheetPath.startsWith('src/client/') && sheetPath.endsWith('.module.css'),
+        `meta().stylesheets 键必须是包内样式路径，实际 "${sheetPath}"`)
+      let css
+      try {
+        css = typeof descriptor?.text === 'function' ? descriptor.text({ asset: reference => reference }) : undefined
+      } catch (error) {
+        check(false, `样式 "${sheetPath}" 的 text() 抛错：${error instanceof Error ? error.message : String(error)}`)
+      }
+      check(typeof css === 'string' && css.length > 0,
+        `样式 "${sheetPath}" 的 text() 必须返回非空 CSS 字符串`)
+    }
+    check(!source.includes('data-plugin-css'),
+      'client bundle 仍包含旧式 data-plugin-css 注入；应完全交由 meta.stylesheets 管理')
     const exported = loaded.factory(require)
     check(typeof exported.apply === 'function', '缺少 apply 导出')
     facts.inject = Array.isArray(exported.inject) ? [...exported.inject] : exported.inject
@@ -820,7 +846,7 @@ export async function runSmoke(options = {}) {
     if (typeof cardComponent === 'function') {
       const elements = renderElements(cardComponent, { t: (key) => key })
       const switchElement = elements.find((element) =>
-        element.type === platform.modules['@deepseek-ai/dsh-client-ui-primitives'].Switch
+      element.type === platform.modules['@deepseek-ai/dsh-client-ui-primitives/client'].Switch
         && element.props?.label === 'workGroupTitle')
       if (check(switchElement !== undefined, '设置卡未渲染「自动展开操作组」开关')) {
         await switchElement.props.onChange(true)

@@ -1,7 +1,7 @@
 /**
- * 克隆自 `chat/AssistantMarkdown.tsx`（167 行）。
+ * 克隆自 `chat/AssistantMarkdown.tsx`（171 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
  *
  * 修改点（一处）：
  *   - `ReasoningRow` → `AutoReasoningRow`（接自动展开策略）。
@@ -22,11 +22,11 @@
  *   5. `interrupted` stopped 标记 —— 否则中断态缺标记
  *   6. `reasoningHidden` —— 否则整轮折叠时思考泄漏（第一层失效）
  */
-import { Fragment, memo, useMemo, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useMemo, type ReactNode } from 'react'
 import { fileMediaUrl } from '@deepseek-ai/dsh-util-workspace-path'
-import { JsonBlock, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MarkdownFileMentions, MarkdownPathImages } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import { JsonBlock, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MarkdownFileMentions, MarkdownPathImages } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   ChatNodeOwnerProps, ChatViewSlotProps, UseGroupAction, UsePresentation,
 } from '../contract/slots.ts'
@@ -93,6 +93,7 @@ export const AutoAssistantMarkdown = memo(function AutoAssistantMarkdown({
   const pathImages = useMemo<MarkdownPathImages>(() => {
     return { resolve: value => localPathMediaUrl(document.baseURI, value) }
   }, [])
+  const truncatedLabel = useCallback((total: number) => t('json.truncated', { total }), [t])
   const last = blocks.length - 1
   // 工具调用头在 chat 视图的分组阶段渲染为工具行，因此只含这些头的节点
   // （或空节点）会在工具组之间画出空的根 —— 除非仍有可见内容，否则跳过外壳。
@@ -179,7 +180,7 @@ export const AutoAssistantMarkdown = memo(function AutoAssistantMarkdown({
             key={i}
             label={t('message.unknownBlock')}
             payload={block.block}
-            truncatedLabel={total => t('json.truncated', { total })}
+            truncatedLabel={truncatedLabel}
           />,
         )
     }
@@ -209,7 +210,7 @@ function ProcessReasoning({ hidden, reveal, useGroupAction, children }: {
   children: ReactNode
 }) {
   const ref = useGroupAction(hidden, reveal ?? NOOP)
-  return <div ref={ref} data-turn-process-inline={hidden || undefined}>{children}</div>
+  return <div ref={ref} className={css.reasoning} data-turn-process-inline={hidden || undefined}>{children}</div>
 }
 
 /** 空操作。 */

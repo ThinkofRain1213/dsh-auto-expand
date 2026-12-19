@@ -1,7 +1,7 @@
 /**
- * 克隆自 `chat/MessageItem.tsx:163-295`（`UserStyleBubble` 与两个 pending bubble）。
+ * 克隆自 `chat/MessageItem.tsx:209-355`（`UserStyleBubble` 与两个 pending bubble）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
  *
  * `AutoFlow` 只用到 `PendingSteeringBubble` 与 `PendingSubmissionBubble`。
  * 这两个 bubble 只在"用户刚提交、durable 消息尚未到达"的短暂窗口渲染，
@@ -15,7 +15,7 @@
  */
 import { type ReactNode } from 'react';
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { ChatNodeOwnerProps, ChatViewSlotProps } from '../contract/slots.ts';
 /**
  * 渲染一条 Host 权威的待处理 steering 项，视觉语言与其最终的 durable 转录节点一致。

@@ -98,6 +98,7 @@ export function TextShimmer({ children }) { return createElement('span', null, c
 export function JsonBlock() { return null }
 const icon = () => null
 export const IconAgentPresetOutlineRegular = icon
+export const IconAgentsOutlineRegular = icon
 export const IconApiOutlineRegular = icon
 export const IconBrowseOutlineRegular = icon
 export const IconChevronDownOutlineRegular = icon
@@ -127,7 +128,8 @@ registerHooks({
    * @returns {object} 加载结果。
    */
   load(url, context, nextLoad) {
-    if (url.endsWith('/dsh-client-ui-primitives/lib/index.js')) {
+    if (url.endsWith('/dsh-client-ui-primitives/lib/client.js')
+      || url.endsWith('/dsh-client-ui-primitives/lib/index.js')) {
       return { format: 'module', source: PRIMITIVES_DOUBLE, shortCircuit: true }
     }
     if (url.endsWith('/dsh-client-store/lib/index.js')) {

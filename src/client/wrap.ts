@@ -2,12 +2,26 @@
  * 原地包裹工具。
  *
  * 为什么不是重新注册 slot：`SlotCore.register` 拒绝为已声明的子 slot 再声明一次
- * （`packages/client/ui-slots/src/index.ts` 的 "is already declared" 检查），
+ * （`packages/client/ui-slots/src/client/index.ts` 的 "is already declared" 检查，
+ * 0.3.0-rc.4 在 :1320；rc.2 在 `src/index.ts`），
  * 而官方 flow entry 已声明 `conversation.chat.node`。不声明 children 就收不到
  * `renderSlot`，也就渲染不了任何行。因此只能改写 `entry.component`：
  * entry 的 children 声明、inject 工厂、locale 与 store 全部保留。
  *
  * 代价：这是未公开 API。所有失败都降级为"插件不生效"，绝不让 DSH 崩溃。
+ *
+ * ## rc.4 核对（`@deepseek-ai/dsh-client-ui-slots@0.3.0-rc.4`，commit 22a53e17f6）
+ *
+ * - `StoredEntry`（`ui-slots/src/client/index.ts:900`）仍有可写的 `component`
+ *   与 `options.key`；插件只读写这两个字段，`StoredEntryLike` 的最小形状仍成立。
+ * - rc.4 为渲染选举新增了 `entriesOfSlot(key)`（`:1430`），但返回的仍是 `rec.entries`
+ *   里同一批 entry 对象；渲染器在渲染期直接读 `entry.component`
+ *   （`ui-renderer/src/client/scoped-slots.tsx:746/757/838`），
+ *   `SlotRegistry.entries(key)`（`ui-renderer/src/client/registry.ts:422`）也仍转发给
+ *   `SlotCore.entries(key)`（`:1413`，原始 ledger，含未当选的条目）。
+ *   因此原地改写 / 还原 `entry.component` 的包裹机制与 rc.2 完全相同。
+ * - `SlotMap` / `LocaleNamespaceMap` 的模块增强目标在 rc.4 迁到 `/client`；
+ *   本工具只拿到 `entries` 数组，不涉及类型增强，无需改逻辑。
  */
 
 import { withInnerFallback } from './wrap-error-boundary.tsx'

@@ -192,3 +192,17 @@ test('多样式表常量（css$4）必须全部读到', () => {
   assert.equal(result.selfClasses, 1)
   assert.equal(result.code, 0)
 })
+
+test('rc.4：从 meta.stylesheets 的 text 字面量读取类名', () => {
+  const { parent, selfRoot } = makeFixture(root => {
+    const other = join(root, 'meta-style')
+    write(other, 'package.json', `${JSON.stringify({ name: 'dsh-meta-style' })}\n`)
+    write(other, 'lib/client.js', [
+      "window.__ModuleLoader__.load({ id: 'dsh-meta-style', factory: () => ({}),",
+      "  meta: () => ({ stylesheets: { 'src/client/a.module.css': { text: () => \".zzz99Q_bar{color:red}\" } } }) });",
+    ].join('\n'))
+  })
+  const result = verifyCssIsolation({ parent, selfRoot, log: quiet })
+  assert.equal(result.compared, 1, '必须从 meta().stylesheets 读到 sibling 的类名')
+  assert.equal(result.code, 0)
+})

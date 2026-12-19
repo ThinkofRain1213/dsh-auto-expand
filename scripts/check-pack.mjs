@@ -98,9 +98,8 @@ export const PLATFORM_MODULES = [
   'react-dom/client',
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-store',
-  '@deepseek-ai/dsh-client-ui-slots',
-  '@deepseek-ai/dsh-client-ui-primitives',
-  '@deepseek-ai/dsh-client-runtime/client',
+  '@deepseek-ai/dsh-client-ui-slots/client',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
 ]
 
 /**
@@ -110,7 +109,7 @@ export const PLATFORM_MODULES = [
  * 断言前会先剥掉注释。
  */
 export const PLATFORM_IMPLEMENTATION_MARKERS = [
-  { module: '@deepseek-ai/dsh-client-ui-slots', marker: 'SlotCore' },
+  { module: '@deepseek-ai/dsh-client-ui-slots/client', marker: 'SlotCore' },
 ]
 
 /** 客户端产物里**不允许**出现的模块标识（平台模块必须 external）。 */

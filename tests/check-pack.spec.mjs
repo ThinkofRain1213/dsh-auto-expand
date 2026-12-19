@@ -55,7 +55,7 @@ const CLIENT_BUNDLE = [
   'const React = require("react");',
   'const jsx = require("react/jsx-runtime");',
   'const store = require("@deepseek-ai/dsh-client-store");',
-  'const primitives = require("@deepseek-ai/dsh-client-ui-primitives");',
+  'const primitives = require("@deepseek-ai/dsh-client-ui-primitives/client");',
   'return {};',
   '} });',
 ].join('\n')
@@ -64,7 +64,7 @@ const CLIENT_BUNDLE = [
 const CLIENT_SOURCE = [
   "import { createElement } from 'react'",
   "import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'",
-  "import { JsonBlock } from '@deepseek-ai/dsh-client-ui-primitives'",
+  "import { JsonBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'",
   'export const source = [createElement, createSnapshotStore, JsonBlock]',
 ].join('\n')
 
@@ -190,7 +190,7 @@ test('源码 value 导入的平台模块被内联时必须失败（正向断言�
   const root = makeFixture()
   write(root, 'src/client/index.ts', [
     CLIENT_SOURCE,
-    "import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'",
+    "import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'",
     'export const slot = SlotCore',
   ].join('\n'))
   const messages = checkPack({ root }).failures.join('\n')
@@ -344,7 +344,7 @@ test('内联 type 说明符不算 value 导入（不得要求产物里有 requir
   const root = makeFixture()
   write(root, 'src/client/index.ts', [
     CLIENT_SOURCE,
-    "import { type SlotCore, type AutoExpandService } from '@deepseek-ai/dsh-client-ui-slots'",
+    "import { type SlotCore, type AutoExpandService } from '@deepseek-ai/dsh-client-ui-slots/client'",
     'export type { SlotCore, AutoExpandService }',
   ].join('\n'))
   assert.deepEqual(checkPack({ root }).failures, [],
@@ -355,7 +355,7 @@ test('混合 type 与 value 说明符仍按 value 导入处理', () => {
   const root = makeFixture()
   write(root, 'src/client/index.ts', [
     CLIENT_SOURCE,
-    "import { type SlotCore, createSlot } from '@deepseek-ai/dsh-client-ui-slots'",
+    "import { type SlotCore, createSlot } from '@deepseek-ai/dsh-client-ui-slots/client'",
     'export const slot = createSlot',
   ].join('\n'))
   const messages = checkPack({ root }).failures.join('\n')

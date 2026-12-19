@@ -1,13 +1,24 @@
 /**
- * 克隆自 `chat/ChatView.module.css`（265 行）中与 flow 行相关的部分。
+ * 克隆自 `chat/ChatView.module.css`（rc.4 共 513 行）中与 flow 行相关的部分。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
  *
  * 只保留 `AutoNodeSeat`、`AutoFlow`（RunningStatus / RunningWhaleTail）用到的类。
  * 选择器里的 `.column` 依赖 `ChatView` 的列容器，本插件不替换 `ChatView`，
  * 因此这些规则通过 `[data-slot="conversation.chat.flow"]` 与 `:global` 生效，
- * 与官方一致。
+ * 与官方一致。rc.4 的 `@property --dsh-chat-flow-gap` 一并移植：间距设值规则与
+ * 读取它的 `margin-top` 都落在同一行，因此注册为不继承。
  */
+
+/* The spacing a flow row takes above itself. Every rule that sets it and the
+   margin-top that reads it apply to the same row, so it is registered without
+   inheritance: when a neighbour's state changes the gap, only that row is
+   restyled, never its subtree. */
+@property --dsh-chat-flow-gap {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 4px;
+}
 
 /* Settled-flow 身份边界。在成为虚拟化器的自然测量/挂载单元前保持中性，
    不改变列间距。 */
@@ -28,8 +39,26 @@
 }
 
 :global([data-slot="conversation.chat.flow"]) > [data-chat-group-part="response"]:not([hidden]):not(:empty)
-  + :not([hidden]):not(.flowItem:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty))):not(.running) {
+  + :not([hidden]):not(.flowItem:is(:empty, :has(> [data-slot="conversation.chat.node"]:empty))):not(.running):not(:has(> [data-slot="conversation.chat.node"] > [data-chat-steering-batch])) {
   --dsh-chat-flow-gap: 12px;
+}
+
+/* 过程行下方的消息气泡取 12px 的回复间距。列出的过程行总是渲染内容，
+   因此都不是空座位。 */
+.flowItem[data-chat-flow-kind="question-reply"],
+:global([data-slot="conversation.chat.flow"]) > :is([data-chat-group-key], .flowItem:is([data-chat-flow-kind="compaction"], [data-chat-flow-kind="manual-compaction"], [data-chat-flow-kind="command"], [data-chat-flow-kind="context"], [data-chat-flow-kind="model-retry"], [data-chat-flow-kind="turn-error"], [data-chat-flow-kind="turn-max-tokens"])):not([hidden])
+  + .flowItem[data-chat-flow-kind="user"] {
+  --dsh-chat-flow-gap: 12px;
+}
+
+/* 消息操作行下方（其 28px 高度已隔开两者），下一条 question-reply 或回复取 4px
+   的过程间距；这些规则覆盖上面的 12px 与回复规则；折叠的 Turn 里两行之间可能
+   夹着一个隐藏的过程组。 */
+:global([data-slot="conversation.chat.flow"]) > :is([data-chat-flow-kind="user"], [data-chat-flow-kind="steering"], [data-chat-flow-kind="question-reply"]) + .flowItem[data-chat-flow-kind="question-reply"],
+:global([data-slot="conversation.chat.flow"]) > :is([data-chat-flow-kind="user"], [data-chat-flow-kind="steering"], [data-chat-flow-kind="question-reply"]) + [hidden] + .flowItem[data-chat-flow-kind="question-reply"],
+:global([data-slot="conversation.chat.flow"]) > [data-chat-flow-kind="question-reply"] + .flowItem[data-chat-group-part="response"],
+:global([data-slot="conversation.chat.flow"]) > [data-chat-flow-kind="question-reply"] + [hidden] + .flowItem[data-chat-group-part="response"] {
+  --dsh-chat-flow-gap: 4px;
 }
 
 /* Turn header 与它的输入及后续内容有 16px 间距。运行中 Turn 的控件在 Turn
@@ -118,6 +147,8 @@
   color: var(--dsw-alias-label-deep-diving);
   font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
   line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Session 停止运行后、该 Turn 的动作行到达前，状态隐身占住槽位，

@@ -1,7 +1,7 @@
 /**
  * 克隆自 `chat/RunningWhaleTail.tsx`（19 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
  *
  * 逐字保留。APNG 资源由构建期插件转成 data URL（见 tsdown.config.ts）。
  */

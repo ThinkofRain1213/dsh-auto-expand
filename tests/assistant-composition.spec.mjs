@@ -119,7 +119,8 @@ registerHooks({
    * @returns {object} 加载结果。
    */
   load(url, context, nextLoad) {
-    if (url.endsWith('/dsh-client-ui-primitives/lib/index.js')) {
+    if (url.endsWith('/dsh-client-ui-primitives/lib/client.js')
+      || url.endsWith('/dsh-client-ui-primitives/lib/index.js')) {
       return { format: 'module', source: PRIMITIVES_DOUBLE, shortCircuit: true }
     }
     if (url.endsWith('/dsh-client-store/lib/index.js')) {

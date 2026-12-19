@@ -154,11 +154,11 @@ test('声明产物里没有悬空的相对导入', () => {
     + '（pnpm build 应当运行 scripts/copy-type-declarations.mjs 补齐）')
 })
 
-test('官方 plugin-manager 同时是 devDependency 与 peer（>=0.2.2-rc.1 <0.2.3）', () => {
+test('官方 plugin-manager 同时是 devDependency 与 peer（>=0.3.0-rc.4 <0.3.1）', () => {
   const name = '@deepseek-ai/dsh-client-ui-plugin-manager'
-  assert.equal(manifest.devDependencies?.[name], '0.2.2-rc.2',
+  assert.equal(manifest.devDependencies?.[name], '0.3.0-rc.4',
     '构建与夹具需要精确的官方版本')
-  assert.equal(manifest.peerDependencies?.[name], '>=0.2.2-rc.1 <0.2.3',
+  assert.equal(manifest.peerDependencies?.[name], '>=0.3.0-rc.4 <0.3.1',
     '运行时由 shell 提供：peer 范围必须与 dsh.client.inject 的其他客户端包一致')
   assert.ok((manifest.dsh?.client?.inject ?? []).includes(name),
     'dsh.client.inject 必须包含它（否则插件加载顺序无法保证）')

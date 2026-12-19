@@ -134,7 +134,7 @@ export declare const en: {
 };
 /** 本命名空间的文案键。 */
 export type SettingsKey = keyof typeof zh;
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     interface LocaleNamespaceMap {
         /** 本插件设置卡片的文案。 */
         autoExpand: SettingsKey;

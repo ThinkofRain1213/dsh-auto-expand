@@ -1,7 +1,10 @@
 /**
- * 克隆自 `chat/ChatGroupSeat.tsx`（198 行）。
+ * 克隆自 `chat/ChatGroupSeat.tsx`（212 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.2，commit ddac96760b
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
+ *
+ * rc.4 同步：`IconAgentsOutlineRegular`、`LiveProcessTitle.thinking` + `thinkingTitle`、
+ * 运行中标题选择、`stepRunsGrouped` 判断（改用插件 `flow-utils.ts` 的同名函数）。
  *
  * 修改点（九处，其余逐字保留）：
  *   1. 本地 `useDisclosure()` → `useAutoDisclosure(controller.autoOpen, groupResetVersion)`：
@@ -31,11 +34,11 @@
  */
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type MutableRefObject, type ReactNode } from 'react'
 import {
-  IconAgentPresetOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronDownOutlineRegular,
+  IconAgentsOutlineRegular, IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular, IconCodeOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineRegular,
   IconGlobeOutlineRegular, IconPlanOutlineRegular, IconQuestionOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular,
   IconThinkOutlineRegular, TextShimmer,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { GroupKey, NodeReference } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatStoreState, ProcessActivity, RunningProcessActivity } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
@@ -47,7 +50,7 @@ import { groupHeight, type GroupHeightStyle } from '../group-height.ts'
 import { GroupOpenContext, type GroupOpenState } from '../group-open-context.ts'
 import { AutoNodeSeat } from './AutoNodeSeat.tsx'
 import { resolveClosingHeight } from './closing-height.ts'
-import { chatRenderKey, hiddenOrCollapsing, processTitle } from './flow-utils.ts'
+import { chatRenderKey, hiddenOrCollapsing, processTitle, stepRunsGrouped, thinkingTitle } from './flow-utils.ts'
 import { useProcessScroll } from './use-process-scroll.ts'
 import { useGroupCollapseController } from './use-group-collapse.ts'
 import { handoffFocusForAutoCollapse } from './focus-on-collapse.ts'
@@ -83,6 +86,8 @@ interface LiveProcessTitle {
   readonly activity: RunningProcessActivity | 'thinking'
   readonly detail: string
   readonly preparing: boolean
+  /** Thinking title composed from the counts when this title was desired; empty while a tool is live. */
+  readonly thinking: string
 }
 
 /** 每个活动类别的图标（官方同表）。 */
@@ -95,7 +100,7 @@ const PROCESS_ICONS: Record<ProcessTitleActivity, ReactNode> = {
   write: <IconEditOutlineRegular size={14} />,
   webSearch: <IconGlobeOutlineRegular />,
   webFetch: <IconBrowseOutlineRegular size={14} />,
-  subagents: <IconAgentPresetOutlineRegular size={14} />,
+  subagents: <IconAgentsOutlineRegular size={14} />,
   plan: <IconPlanOutlineRegular />,
   questions: <IconQuestionOutlineRegular />,
   tools: <IconSparkleRegular size={14} />,
@@ -107,6 +112,7 @@ const PROCESS_ICONS: Record<ProcessTitleActivity, ReactNode> = {
 /** 两个运行中标题是否等价。 */
 function sameLiveProcessTitle(left: LiveProcessTitle, right: LiveProcessTitle): boolean {
   return left.activity === right.activity && left.detail === right.detail && left.preparing === right.preparing
+    && left.thinking === right.thinking
 }
 
 /**
@@ -153,7 +159,7 @@ function useStableLiveProcessTitle(desired: LiveProcessTitle, active: boolean): 
     }
     const timer = setTimeout(commit, remaining)
     return () => { clearTimeout(timer) }
-  }, [active, desired.activity, desired.detail, desired.preparing])
+  }, [active, desired.activity, desired.detail, desired.preparing, desired.thinking])
   return active ? displayed : desired
 }
 
@@ -182,11 +188,13 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
     activity: data?.summary.running ?? 'thinking',
     detail: data?.summary.runningDetail ?? '',
     preparing: data?.summary.preparing === true,
+    thinking: data === undefined || data.closed || data.summary.running !== undefined
+      ? '' : thinkingTitle(data.summary, t as unknown as (key: string, params?: Record<string, unknown>) => string),
   }, data !== undefined && !data.closed)
   if (data === undefined) return null
   const label = data.closed ? processTitle(data.summary, t as unknown as (key: string, params?: Record<string, unknown>) => string)
     : live.preparing ? t(`message.stepProcess.prepare.${live.activity === 'thinking' ? 'tools' : live.activity}`)
-      : t(`message.stepProcess.${live.activity}`)
+      : live.activity === 'thinking' ? live.thinking : t(`message.stepProcess.${live.activity}`)
   const detail = detailed && !data.closed ? live.detail : ''
   const title = detail === '' ? label : `${label}${t('message.turnProcess.separator')}${detail}`
   const activity = data.closed ? data.summary.counts[0]?.kind ?? 'thinking' : live.activity
@@ -290,8 +298,8 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     return location?.kind === 'turn' || location?.kind === 'step' ? location.turn : undefined
   })
   // Detailed 让最新完成的 Turn 像运行中一样平铺，直到下一次输入。
-  const grouped = props.usePresentation(policy => policy.stepGrouping === 'collapsed'
-    || (policy.stepGrouping === 'history' && turnLocation?.status !== 'open' && !deferCollapse))
+  const grouped = props.usePresentation(policy =>
+    stepRunsGrouped(policy.stepGrouping, turnLocation?.status === 'open', deferCollapse))
   const reason = turnLocation?.end?.data.reason.kind
   const alwaysOpen = presentation?.turnClosed === false || presentation?.hasInterleavedInput === true
     || reason === 'aborted' || reason === 'interrupted' || reason === 'error'

@@ -4,7 +4,7 @@
  * ## 为什么需要这条通道
  *
  * 官方 `ChatNodeSeat` 在 process 被隐藏且正在收起时递增 `disclosureReset`，
- * 官方 `useDisclosure` 检测版本变化即重置（`ChatNodeSeat.tsx:115-124`）。
+ * 官方 `useDisclosure` 检测版本变化即重置（rc.4 `ChatNodeSeat.tsx` 的 disclosureReset 消费）。
  * 本插件把内层行的 disclosure 换成了 `useAutoDisclosure`，若不订阅这个版本，
  * 用户手动展开的思考/工具行在整轮折叠再展开后**不会**回到官方的折叠态。
  *
@@ -13,7 +13,7 @@
  *
  * ## 为什么用 Context 而不是 props
  *
- * 官方的 `UseDisclosure` 契约是**无参调用**（`contract/slots.ts:133`），
+ * 官方的 `UseDisclosure` 契约是**无参调用**（rc.4 `contract/slots.ts:178`），
  * `AutoReasoningRow` 与 `useAutoToolDisclosure` 都深埋在官方组件树里，拿不到
  * 调用它的那一行的任何数据。Context 是在不克隆官方组件的前提下，把版本送到
  * 两处的唯一通道。

@@ -35,11 +35,11 @@ import { join } from 'node:path'
 /** 上游包与其源码根（相对 checkout 根目录）。 */
 export const PACKAGES = {
   '@deepseek-ai/dsh-client-ui-chat': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.4',
     sourceRoot: 'packages/client/ui-chat/src/client',
   },
   '@deepseek-ai/dsh-client-ui-conversation': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.4',
     sourceRoot: 'packages/client/ui-conversation/src/client',
   },
   // ── 插件实际依赖、但只重实现最小契约的官方包 ──────────────────────────
@@ -47,36 +47,36 @@ export const PACKAGES = {
   // 上游一改，包裹层或类型镜像就可能静默失效。登记版本与源码根后，
   // `pnpm drift` 会在升级时把它们一并报出来。
   '@deepseek-ai/dsh-client-ui-tool': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.4',
     sourceRoot: 'packages/client/ui-tool/src/client',
   },
   '@deepseek-ai/dsh-client-ui-slots': {
-    version: '0.2.2-rc.2',
-    sourceRoot: 'packages/client/ui-slots/src',
+    version: '0.3.0-rc.4',
+    sourceRoot: 'packages/client/ui-slots/src/client',
   },
   '@deepseek-ai/dsh-client-ui-settings': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.4',
     sourceRoot: 'packages/client/ui-settings/src/client',
   },
   '@deepseek-ai/dsh-client-ui-plugin-manager': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.4',
     sourceRoot: 'packages/client/ui-plugin-manager/src/client',
   },
   '@deepseek-ai/dsh-client-ui-primitives': {
-    version: '0.2.2-rc.2',
-    sourceRoot: 'packages/client/ui-primitives/src',
+    version: '0.3.0-rc.4',
+    sourceRoot: 'packages/client/ui-primitives/src/client',
   },
   // `client-services.d.ts` 镜像的 `LocaleService.register(ns, dicts)` 上游声明。
   // 它不是 ui-settings 的一部分：真实实现在 locale 包的 client/index.ts
   // （`LocaleRuntime.register` 的两个重载）。
   '@deepseek-ai/dsh-client-locale': {
-    version: '0.2.2-rc.2',
+    version: '0.3.0-rc.4',
     sourceRoot: 'packages/client/locale/src/client',
   },
 }
 
 /** 记录的上游 commit（= 克隆时对照的 checkout HEAD）。 */
-export const UPSTREAM_COMMIT = 'ddac96760b'
+export const UPSTREAM_COMMIT = '22a53e17f6'
 
 /**
  * 每个克隆文件的上游出处。

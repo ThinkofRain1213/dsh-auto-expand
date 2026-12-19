@@ -26,10 +26,25 @@
  *  - `locale/src/client/index.ts`（`LocaleRuntime.register` 的 `(ns, dicts)`
  *    重载）
  *
+ * 上游版本（rc.4 核对）：`@deepseek-ai/dsh-client-ui-settings@0.3.0-rc.4`、
+ * `@deepseek-ai/dsh-client-locale@0.3.0-rc.4`，commit 22a53e17f6。
+ * - `config-form-types.ts` / `config-form.ts` 在 rc.2→rc.4 未变：
+ *   `ConfigFormSnapshot<T>.value` 仍为可选，`ConfigForm<T>` 仍有
+ *   `getSnapshot` / `subscribe` / `set(field, value)`，`ConfigForms.get<T>(entryId)`
+ *   签名不变。
+ * - `locale` 的 `LocaleRuntime.register` 仍有两个重载：
+ *   `(ns, locale, dict)` 与 `(ns, localeOrDicts: string | Record<string, LocaleDict>, dict?)`
+ *   （`locale/src/client/index.ts:403-404`）；本文件只镜像用到的
+ *   `register(ns, { zh, en })` 调用形状，与第二个重载兼容。
+ * - rc.4 把模块增强目标迁到 `@deepseek-ai/dsh-client-ui-slots/client`
+ *   （`LocaleNamespaceMap` 词法声明在 `ui-slots/src/client/index.ts:39`）；
+ *   下方 `import type {} from .../client` 也同步为 `/client`。本文件只做类型
+ *   引用，不镜像任何上游 `declare module` 增强。
+ *
  * 本文件**没有**镜像 `ui-plugin-manager` 的 `slot-contract.ts`：槽位契约由
  * `slot-declarations.ts` 另行登记。
  */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /**
  * 表单快照里本插件关心的部分（只取 `value`，其余字段不使用）。

@@ -42,7 +42,7 @@ const NODE_SLOT = 'conversation.chat.node'
  *
  * 默认 require 全部四个平台模块，确保平台外部化断言不会掩盖行为断言。
  * @param {string} body - factory 体内的实现。
- * @param {{ requireLine?: string, injectLine?: string }} [options] - 覆盖 require/inject。
+ * @param {{ requireLine?: string, injectLine?: string, meta?: boolean }} [options] - 覆盖 require/inject，或省略 meta 构造旧产物。
  * @returns {string} 可交给 `loadClientBundle` 的源码。
  */
 function bundleSource(body, options = {}) {
@@ -50,15 +50,19 @@ function bundleSource(body, options = {}) {
     .map(id => `    require(${JSON.stringify(id)});`)
     .join('\n')
   const injectLine = options.injectLine ?? "    exports.inject = ['slots'];"
+  const metaLine = options.meta === false ? '' : `  meta: () => ({ stylesheets: {
+    'src/client/fixture.module.css': { text: () => '.fixture12A { display: block; }' },
+  } }),`
   return `window.__ModuleLoader__.load({
   id: 'dsh-auto-expand',
   factory: (require) => {
     var module = { exports: {} }; var exports = module.exports;
 ${requireLine}
 ${body}
-${injectLine}
+    ${injectLine}
     return module.exports;
   },
+${metaLine}
 });`
 }
 
@@ -99,7 +103,7 @@ test('未声明的平台模块 require 必须失败', () => {
   const platform = createPlatformStubs()
   const require = createRequireShim(platform)
   assert.throws(() => require('react-dom'), /未预期的 require/)
-  assert.throws(() => require('@deepseek-ai/dsh-client-ui-slots'), /未预期的 require/)
+  assert.throws(() => require('@deepseek-ai/dsh-client-ui-slots/client'), /未预期的 require/)
 })
 
 test('未知平台导出必须失败，不得用万能 Proxy 静默兜底', () => {
@@ -111,7 +115,7 @@ test('未知平台导出必须失败，不得用万能 Proxy 静默兜底', () =
   assert.throws(() => react.createPortal, /未声明导出/,
     '未知 React 导出必须显式失败（旧实现的万能 Proxy 会返回桩组件）')
 
-  const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+  const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client')
   assert.equal(typeof primitives.Switch, 'function')
   assert.throws(() => primitives.NotARealPrimitive, /未声明导出/)
 
@@ -285,7 +289,7 @@ function realisticApply({ reconcile = true } = {}) {
   ])
   return `    const React = require('react')
     const { jsx } = require('react/jsx-runtime')
-    const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+    const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
 
     const TARGETS = ${targets}
@@ -462,4 +466,14 @@ test('变异：删除传输失败后的 syncFrom 对账，smoke 必须变红', a
     '未对账时设置快照应停在乐观值（与 Host 权威快照不一致）')
   assert.ok(result.failures.some(failure => failure.includes('传输失败后未对账')),
     `删除对账必须被 smoke 抓到，实际失败项：${result.failures.join(' | ')}`)
+})
+
+test('rc.4：smoke 拒绝未注册 meta.stylesheets 的 client bundle', async () => {
+  const result = await runSmoke({
+    source: bundleSource(realisticApply(), { meta: false }),
+    mapSource: controlledMap({ withBoundary: false }),
+    log: () => {},
+  })
+  assert.ok(result.failures.some(failure => failure.includes('meta()')),
+    `缺 meta 必须失败，实际失败项：${result.failures.join(' | ')}`)
 })

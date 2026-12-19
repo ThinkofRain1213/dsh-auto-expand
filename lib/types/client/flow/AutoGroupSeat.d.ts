@@ -1,7 +1,10 @@
 /**
- * 克隆自 `chat/ChatGroupSeat.tsx`（198 行）。
+ * 克隆自 `chat/ChatGroupSeat.tsx`（212 行）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.2，commit ddac96760b
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
+ *
+ * rc.4 同步：`IconAgentsOutlineRegular`、`LiveProcessTitle.thinking` + `thinkingTitle`、
+ * 运行中标题选择、`stepRunsGrouped` 判断（改用插件 `flow-utils.ts` 的同名函数）。
  *
  * 修改点（九处，其余逐字保留）：
  *   1. 本地 `useDisclosure()` → `useAutoDisclosure(controller.autoOpen, groupResetVersion)`：

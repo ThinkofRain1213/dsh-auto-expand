@@ -7,8 +7,9 @@
  *
  * 两条构建期规则（与上游客户端预设一致）：
  *  - shell 提供的平台模块保持 external，React 与 slot 注册表被共享而非重复打包；
- *  - CSS Modules 在 bundle 内用 lightningcss 编译，注入一个带 data-plugin-css 标记的
- *    <style>，因此类名哈希确定、产物只有 lib/*.js。
+ *  - CSS Modules 用 lightningcss 编译，经 client 模块的 `meta.stylesheets`
+ *    交给 rc.4 renderer 统一安装（模块工厂不再自己创建 <style>）；因此类名
+ *    哈希确定、产物仍然只有 lib/*.js。
  *
  * 虚拟 id 使用仓库相对路径，避免构建机路径进入产物（破坏跨机器可重复构建）。
  */
@@ -30,9 +31,8 @@ const PLATFORM_MODULES = [
   'react-dom/client',
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-store',
-  '@deepseek-ai/dsh-client-ui-slots',
-  '@deepseek-ai/dsh-client-ui-primitives',
-  '@deepseek-ai/dsh-client-runtime/client',
+  '@deepseek-ai/dsh-client-ui-slots/client',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
 ]
 
 /**
@@ -75,6 +75,30 @@ const IMAGE_MEDIA_TYPES = {
 
 /** 仓库相对、正斜杠的样式表身份。 */
 const cssIdentity = absolutePath => relative(process.cwd(), absolutePath).split(sep).join('/')
+
+/**
+ * 本次构建编译出的样式表：包内路径（如 `src/client/foo.module.css`）→ CSS 文本。
+ *
+ * rc.4 的 `meta()` 是同步、惰性求值的注册元信息；CSS 文本保持为普通 JS 字符串，
+ * 不再在模块 factory 中访问 document。buildStart 会清空它，保证 watch 连续构建
+ * 不残留上次的样式。
+ */
+const compiledStyles = new Map()
+
+/**
+ * 生成模块注册的 `meta` 函数表达式。
+ *
+ * 键使用包内路径（`identity`），由 DSH renderer 写入 `<style data-plugin data-path>`；
+ * 样式资源已在编译期内联为 data URL，因此 `text()` 不依赖外部资源解析。
+ * @returns `() => ({ stylesheets: { ... } })` 形式的 JS 表达式。
+ */
+function stylesheetMetaExpression() {
+  const entries = [...compiledStyles.entries()].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+  const stylesheets = entries.map(([identity, css]) =>
+    `${JSON.stringify(identity)}: { text: () => ${JSON.stringify(css)} }`,
+  ).join(', ')
+  return `() => ({ stylesheets: { ${stylesheets} } })`
+}
 
 /**
  * 把样式表里的 `url('./x.png')` / `url('../x.png')` 换成 data URL。
@@ -155,6 +179,9 @@ const client = {
     },
   }, {
     name: 'dsh-css-modules-inline',
+    buildStart() {
+      compiledStyles.clear()
+    },
     resolveId(source, importer) {
       if (!source.endsWith('.module.css')) return null
       const abs = importer !== undefined ? resolve(dirname(importer), source) : source
@@ -200,27 +227,15 @@ const client = {
       const classMap = {}
       // 排序输出，保证重建字节稳定（lightningcss 不保证 key 顺序）。
       for (const local of Object.keys(cssExports ?? {}).sort()) classMap[local] = cssExports[local].name
-      return [
-        `const css = ${JSON.stringify(code.toString())};`,
-        `const tagId = ${JSON.stringify(`${PACKAGE_NAME}/${identity}`)};`,
-        'if (typeof document !== \'undefined\') {',
-        '  let tag = document.querySelector(\'style[data-plugin-css=\' + JSON.stringify(tagId) + \']\');',
-        '  if (tag === null) {',
-        '    tag = document.createElement(\'style\');',
-        `    tag.dataset.plugin = ${JSON.stringify(PACKAGE_NAME)};`,
-        '    tag.dataset.pluginCss = tagId;',
-        '    document.head.appendChild(tag);',
-        '  }',
-        '  tag.textContent = css;',
-        '}',
-        `export default ${JSON.stringify(classMap)};`,
-      ].join('\n')
+      compiledStyles.set(identity, code.toString())
+      // 样式文本只进 meta.stylesheets；模块 factory 只导出类名映射。
+      return `export default ${JSON.stringify(classMap)};`
     },
   }],
   outputOptions: {
     entryFileNames: 'client.js',
     banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(PACKAGE_NAME)}, factory: (require) => {`,
-    footer: 'return module.exports; } });',
+    footer: () => `return module.exports; }, meta: ${stylesheetMetaExpression()} });`,
     intro: 'var module = { exports: {} }; var exports = module.exports;',
   },
 }

@@ -2,6 +2,7 @@
  * 手动行登记源与真实 GroupOpenContext / useRegisteredAutoDisclosure 集成测试。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import React, { createElement } from 'react'
 import TestRenderer from 'react-test-renderer'
@@ -117,7 +118,7 @@ test('卸载注销，重挂载从当前实例重新登记且没有残留', (t) =
   assert.equal(registry.getSnapshot(), 0)
 })
 
-test('StrictMode 卸载提交立即注销，通知序列没有瞬时归零或重复通知', () => {
+test('StrictMode 卸载提交注销，通知序列没有瞬时归零或重复通知', () => {
   const registry = createManualRowRegistry()
   const notifications = []
   registry.subscribe(() => { notifications.push(registry.getSnapshot()) })
@@ -151,9 +152,17 @@ test('StrictMode 卸载提交立即注销，通知序列没有瞬时归零或重
 
   act(() => { current.setOpen(true) })
   assert.equal(registry.getSnapshot(), 1)
-  renderer.unmount()
-  assert.equal(registry.getSnapshot(), 0, '同步卸载返回后、passive effect 刷新前就必须注销')
+  // React 19 的 test renderer 将卸载提交放入调度；用 act 同步提交后，
+  // 注销仍由 layout effect cleanup 完成，不等待新的一轮渲染。
+  act(() => { renderer.unmount() })
+  assert.equal(registry.getSnapshot(), 0, '卸载提交后就必须注销')
   assert.deepEqual(notifications, [1, 0])
+})
+
+test('注销仍必须由 layout effect cleanup 完成，不能等待 passive effect', () => {
+  const source = readFileSync(new URL('../src/client/manual-row-registry.ts', import.meta.url), 'utf8')
+  assert.match(source, /useLayoutEffect\(\(\) => \(\) => \{\s*registerRow\?\.\(id, null\)/)
+  assert.doesNotMatch(source, /\buseEffect\b/, '登记生命周期只能使用 useLayoutEffect')
 })
 
 test('reset 后归零，同一 reset 不抢回之后的新手动展开', (t) => {

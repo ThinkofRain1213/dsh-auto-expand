@@ -19,6 +19,20 @@ import TestRenderer from 'react-test-renderer'
 import { withInnerFallback } from '../src/client/wrap-error-boundary.tsx'
 import { NOOP, wrapEntry } from '../src/client/wrap.ts'
 
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+/**
+ * React 19 的 test renderer 要求渲染通过 act 提交；错误边界回退同样需要
+ * 在 act 内完成提交后才能读取 renderer.root。
+ * @param {object} element - 要渲染的 React 元素。
+ * @returns {object} test renderer。
+ */
+function render(element) {
+  let renderer
+  TestRenderer.act(() => { renderer = TestRenderer.create(element) })
+  return renderer
+}
+
 /** 一个可包裹的假组件。 */
 function component(name) {
   const fn = function fakeComponent() {}
@@ -69,7 +83,7 @@ test('插件 outer 抛错时用原始 props 渲染官方 Inner（不注入边界
   const originalProps = { value: 42, node: 'tool-node', 'data-original': true }
   const restoreConsole = silenceErrors()
   try {
-    const renderer = TestRenderer.create(React.createElement(boundary, originalProps))
+    const renderer = render(React.createElement(boundary, originalProps))
     const official = renderer.root.findByType(OfficialInner)
     assert.equal(official.props.value, 42, '官方 Inner 应收到原始 props')
     // 边界若把 inner/outer 自己透传下去，这里会多出键；官方渲染必须只见原始 props。
@@ -104,7 +118,7 @@ test('回退的官方 Inner 再次抛错时向父边界传播（不重试、不�
   const boundary = withInnerFallback(BrokenInner, PluginOuter)
   const restoreConsole = silenceErrors()
   try {
-    const renderer = TestRenderer.create(React.createElement(
+    const renderer = render(React.createElement(
       ParentBoundary,
       null,
       React.createElement(boundary, { value: 1 }),
@@ -121,7 +135,7 @@ test('回退的官方 Inner 再次抛错时向父边界传播（不重试、不�
 
 test('成功路径完全渲染插件 outer，不渲染官方 Inner', () => {
   const boundary = withInnerFallback(OfficialInner, WorkingOuter)
-  const renderer = TestRenderer.create(React.createElement(boundary, { value: 7 }))
+  const renderer = render(React.createElement(boundary, { value: 7 }))
   assert.equal(renderer.root.findAllByProps({ 'data-testid': 'plugin' }).length, 1)
   assert.equal(renderer.root.findAllByProps({ 'data-testid': 'official' }).length, 0)
 })
@@ -131,8 +145,8 @@ test('两个边界各自独立：一个回退不影响另一个，成功的外�
   const workingBoundary = withInnerFallback(OfficialInner, WorkingOuter)
   const restoreConsole = silenceErrors()
   try {
-    const failing = TestRenderer.create(React.createElement(failingBoundary, { value: 7 }))
-    const working = TestRenderer.create(React.createElement(workingBoundary, { value: 7 }))
+    const failing = render(React.createElement(failingBoundary, { value: 7 }))
+    const working = render(React.createElement(workingBoundary, { value: 7 }))
 
     // 失败的那个已回退到官方 Inner。
     assert.equal(failing.root.findAllByProps({ 'data-testid': 'official' }).length, 1)
@@ -162,10 +176,12 @@ test('回退是 latch 的：失败后 props 变化不再重试插件 outer', () 
   const boundary = withInnerFallback(OfficialInner, FlakyOuter)
   const restoreConsole = silenceErrors()
   try {
-    const renderer = TestRenderer.create(React.createElement(boundary, { value: 1 }))
+    const renderer = render(React.createElement(boundary, { value: 1 }))
     // React 开发版可能为错误信息额外调用一次失败组件，这里只比较 update 前后。
     const attemptsBeforeUpdate = attempts
-    renderer.update(React.createElement(boundary, { value: 2 }))
+    TestRenderer.act(() => {
+      renderer.update(React.createElement(boundary, { value: 2 }))
+    })
     const official = renderer.root.findByType(OfficialInner)
     assert.equal(attempts, attemptsBeforeUpdate, '回退后不得再次尝试插件 outer（否则会形成重试循环）')
     assert.equal(official.props.value, 2, '回退分支仍应收到最新原始 props')
@@ -192,7 +208,7 @@ test('wrapEntry 注册的是回退边界，成功时渲染插件 outer，还原�
   assert.notEqual(restore, NOOP, '应完成包裹')
   assert.notEqual(target.component, WorkingOuter, 'entry 上必须是回退边界，而不是裸 outer')
 
-  const renderer = TestRenderer.create(React.createElement(target.component, { value: 3 }))
+  const renderer = render(React.createElement(target.component, { value: 3 }))
   assert.equal(renderer.root.findAllByProps({ 'data-testid': 'plugin' }).length, 1)
 
   restore()
@@ -211,7 +227,7 @@ test('wrapEntry 的插件 outer 抛错时，entry 渲染官方 Inner', () => {
       () => PluginOuter,
       '[test]',
     )
-    renderer = TestRenderer.create(React.createElement(target.component, { value: 5 }))
+    renderer = render(React.createElement(target.component, { value: 5 }))
   } finally {
     restoreConsole()
   }

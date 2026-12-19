@@ -8,7 +8,7 @@
  *     `SlotMap` 增强）；
  *  2. 本仓库 `src/client/contract/slot-declarations.ts` 的 `SlotMap` 增强。
  *
- * 两者在同一个 `@deepseek-ai/dsh-client-ui-slots` 命名空间里合并。若本仓库还
+ * 两者在同一个 `@deepseek-ai/dsh-client-ui-slots/client` 命名空间里合并。若本仓库还
  * 保留**空接口镜像**（历史实现），两处 `owner` 的类型不同 —— TypeScript 会报
  * TS2717「Subsequent property declarations must have the same type」。改用官方
  * `import type` 后两处指向**同一个符号**，合并合法。
@@ -29,7 +29,7 @@
  *  - 上游诊断只记录、不判失败（由报告如实统计）。
  */
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** 官方 `PluginConfigViewProps` 必须能单独解析。 */
 export type OfficialConfigView = PluginConfigViewProps

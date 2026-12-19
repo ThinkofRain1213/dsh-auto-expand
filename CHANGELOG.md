@@ -4,6 +4,48 @@
 （兼容范围只由 `package.json` 的 `engines.dsh` 表达）。历史版本号与 DSH 版本
 形式上相似只是巧合，二者没有对齐关系。详见 README 的「版本策略」。
 
+## [0.4.0] — 2026-12-19
+
+跟进 DSH `0.3.0-rc.4`（tag `dsh-v0.3.0-rc.4`，commit `22a53e17f6`）。本次切换到
+DSH 0.3.0 线，仅支持 `>=0.3.0-rc.4 <0.3.1`；旧 DSH 0.2.2 线保留在插件
+`0.3.2`，不提供跨线双兼容。
+
+### 🔧 上游与运行时
+
+- 8 个漂移登记包与 11 个 dsh devDependencies 统一到 `0.3.0-rc.4`；
+  `cordis` → `4.2.1`，`schemastery` → `3.20.1`，`react`/`react-dom` →
+  `19.3.1`，TypeScript 类型升级到 `@types/react ~19.3.2`。
+- `engines.node` 对齐 `^24.22.3 || >=26.13.1`。
+- `ui-slots`、`ui-primitives` 改为 DSH 的 `immediately` 动态客户端包：
+  源码、类型增强与 Node 测试改用 `<包名>/client` 入口，并同步构建平台清单、
+  打包 smoke 显式导出桩与 `check-pack` 门禁。
+- 移除平台清单中已不存在的 `@deepseek-ai/dsh-client-runtime/client` 死条目。
+- 上游清单的 `ui-slots` / `ui-primitives` 源码根更新到 `src/client`，
+  记录重建为 33 个本地文件 / 44 条来源 / 8 个包，commit `22a53e17f6`。
+
+### 🔧 行为与兼容
+
+- 跟进 rc.4 Chat 节点契约：`ChatNodeHookContext` 补 `usePresentation`，
+  `ChatNodeOwnerProps` 透传 `inspectRequest` 与 `stepRunsGrouped`，删除
+  `PresentationInjected` 依赖；`inspectRequest` 驱动的 Retry Inspect 保持官方行为。
+- 同步运行中思考标题与图标（`IconAgentsOutlineRegular` / `thinkingTitle`），
+  `AssistantMarkdown` 的 reason 类与表格/reasoning 规则，组内间距选择器，
+  pending 气泡 action 回调与相关 CSS。
+- 工具 program/code 行的 `usePresentation(programCallsOpen)` 与原位
+  `useDisclosure` 调用由官方组件自身处理；保留插件的自动展开、手动行登记、
+  外层 Turn reset 与 `inspectCall` 隐藏范围，并补程序行回归覆盖。
+- 完整迁移 client 样式到 rc.4 的模块元数据：bundle 注册携带
+  `meta: () => ({ stylesheets })`，CSS 不再由 factory 创建 `<style>`；构建产物
+  断言、smoke 与 CSS 隔离门禁都按新协议校验。
+
+### 🧪 验证
+
+- 全量测试 709 项全部通过（顶层克隆按 CI 方式运行）；smoke 校验 `meta.stylesheets`、
+  真实包裹、回退边界与传输失败对账；类型消费 53 个 `.d.ts`、TS2717 0；
+  CSS 隔离用真实已构建同级插件对照通过；受控 drift 44/44 来源通过。
+- `pnpm verify`、`pnpm verify:release`、`pnpm pack:check` 通过；二次构建
+  `lib/` 无差异、无未跟踪产物。
+
 ## [0.3.2] — 2026-11-12
 
 跟进 DSH `0.2.2-rc.2`。

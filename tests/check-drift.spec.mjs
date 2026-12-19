@@ -318,12 +318,14 @@ test('显式 --upstream 有效时忽略无效环境变量', () => {
 test('clean 漂移检查也检查 live peer 范围并失败', () => {
   const checkout = copyCheckout()
   const project = recordProject(checkout)
-  setPeers(project, { '@deepseek-ai/dsh-client-ui-chat': '>=0.2.2-rc.3' })
+  const name = '@deepseek-ai/dsh-client-ui-chat'
+  setPeers(project, { [name]: '>=999.0.0' })
 
   const result = runScript(project, 'check-drift.mjs', ['--upstream', checkout])
   assert.equal(result.code, 1, '内容无漂移但 peer 范围不覆盖 live 版本时必须失败')
   assert.match(result.stdout,
-    /peer 范围 >=0\.2\.2-rc\.3 不覆盖 live 版本 0\.2\.2-rc\.2/)
+    /peer 范围 >=999\.0\.0 不覆盖 live 版本/)
+  assert.ok(result.stdout.includes(`live 版本 ${PACKAGES[name].version}`))
   assert.doesNotMatch(result.stdout, /✅ 无漂移/,
     'peer 门禁失败时不得打印「无漂移」成功摘要')
 })
@@ -331,30 +333,32 @@ test('clean 漂移检查也检查 live peer 范围并失败', () => {
 test('dirty 漂移检查同样报告 live peer 范围', () => {
   const checkout = copyCheckout()
   const project = recordProject(checkout)
-  setPeers(project, { '@deepseek-ai/dsh-client-ui-chat': '>=0.2.2-rc.3' })
+  const name = '@deepseek-ai/dsh-client-ui-chat'
+  setPeers(project, { [name]: '>=999.0.0' })
   const source = resolveSource('ui-chat:chat/AssistantMarkdown.tsx', checkout)
   writeFileSync(source.path, `${readFileSync(source.path, 'utf8')}// drifted\n`, 'utf8')
 
   const result = runScript(project, 'check-drift.mjs', ['--upstream', checkout])
   assert.equal(result.code, 1)
   assert.match(result.stdout, /上游内容已变/)
-  assert.match(result.stdout, /peer 范围 >=0\.2\.2-rc\.3 不覆盖 live 版本 0\.2\.2-rc\.2/,
+  assert.match(result.stdout, /peer 范围 >=999\.0\.0 不覆盖 live 版本/,
     'dirty 路径也检查 peer 范围')
+  assert.ok(result.stdout.includes(`live 版本 ${PACKAGES[name].version}`))
 })
 
 test('peer 检查使用 checkout 的 live 版本而不是记录版本', () => {
   const checkout = copyCheckout()
   const project = recordProject(checkout)
   const name = '@deepseek-ai/dsh-client-ui-chat'
-  // 记录里是 rc.2，checkout 的 live 版本改成 rc.3。
+  // 记录里是当前清单版本；checkout 的 live 版本改成一个明显更高的版本。
+  // peer 范围沿用真实包声明，它覆盖记录版本但不覆盖 live 版本。
   writeFileSync(join(checkout, PACKAGES[name].sourceRoot, 'package.json'),
-    `${JSON.stringify({ name, version: '0.2.2-rc.3' }, null, 2)}\n`, 'utf8')
-  setPeers(project, { [name]: '>=0.2.2-rc.2 <0.2.2-rc.3' })
+    `${JSON.stringify({ name, version: '999.0.0' }, null, 2)}\n`, 'utf8')
 
   const result = runScript(project, 'check-drift.mjs', ['--upstream', checkout])
   assert.equal(result.code, 1)
   assert.match(result.stdout, /上游包版本已变/)
-  assert.match(result.stdout, /peer 范围 .* 不覆盖 live 版本 0\.2\.2-rc\.3/,
+  assert.match(result.stdout, /peer 范围 .* 不覆盖 live 版本 999\.0\.0/,
     'peer 门禁必须对照 live 版本；用记录版本会漏掉这次升级')
 })
 

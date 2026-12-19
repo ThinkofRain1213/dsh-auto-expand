@@ -2,7 +2,7 @@
  * 克隆自 `chat/MessageItem.module.css`（`.userRow`）与
  * `chat/MessageIconActions.module.css`（图标行样式）。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1，commit 66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4，commit 22a53e17f6
  *
  * 只保留 pending bubble 与它的 IconActions 行用到的类。
  */
@@ -43,6 +43,7 @@
 /* 较早的用户行在悬停或聚焦时显示完整操作行。opacity 保持布局稳定，
    没有 hover 能力的设备始终显示所有行。 */
 @media (hover: hover) {
+  [data-actions-reveal='hover'] .actions,
   :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(
     ~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])
   ) .actions {
@@ -50,12 +51,20 @@
     transition: opacity 80ms ease;
   }
 
+  [data-actions-reveal='hover']:hover .actions,
+  [data-actions-reveal='hover']:focus-within .actions,
   :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(
     ~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])
   ):hover .actions,
   :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering']):has(
     ~ :is([data-chat-flow-kind='user'], [data-chat-flow-kind='steering'])
   ):focus-within .actions {
+    opacity: 1;
+  }
+
+  /* 槽位条目用 data-action-ongoing 标记进行中的动作（例如正在朗读的回复）。
+     该操作行保持显示，无需先悬停整行才能停止它。 */
+  [data-actions-reveal='hover'] .actions:has([data-action-ongoing]) {
     opacity: 1;
   }
 }
@@ -81,8 +90,9 @@
 }
 
 .actions[data-clock='end'] .action svg {
-  width: calc(17px + var(--dsh-content-font-delta, 0px));
-  height: calc(17px + var(--dsh-content-font-delta, 0px));
+  flex: none;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
 }
 
 @media (hover: hover) {

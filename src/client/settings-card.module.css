@@ -3,6 +3,10 @@
  *
  * 每个数值都来自 DPG 的设置页规范（`spec/SETTINGS-SPEC.md`），而那份规范
  * 的数值又是 DPG 实测自官方插件卡片的。**不要凭感觉改这些值。**
+ *
+ * 上游核对：@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.4，commit 22a53e17f6。
+ * `settings-form/fields.module.css` 内容与 rc.2 相同（仅目录迁至 `src/client/`），
+ * 因此本卡片克隆的规则无需数值调整。
  */
 
 /*
@@ -42,7 +46,7 @@
  * 一行设置：名称/描述在左，控件在右。
  *
  * `padding: 12px 0` 而不是 16px —— 这是**官方设置页字段的纵向留白**
- * （`ui-primitives/src/settings-form/fields.module.css` 的 `.field`：
+ * （`ui-primitives/src/client/settings-form/fields.module.css` 的 `.field`：
  * `padding: 12px 0`）。本卡片里既有这种横向行、也有官方 `SettingsValueField`
  * 的纵向字段，两者必须用同一个纵向 padding，否则行与行之间的间距不相等
  * （早先是 16/16/12 三种值混排，肉眼一眼看出"高度都不一样"）。
@@ -353,7 +357,7 @@
  * ## 为什么需要单独一条规则
  *
  * 官方 `SettingsValueField` 只把 `disabled` 传给 `<input>`——
- * `fields.module.css:124` 的 `.input:disabled` 仅改**输入框的文字色**，
+ * `fields.module.css:132` 的 `.input:disabled` 仅改**输入框的文字色**，
  * 而 `<label>`（`.label`）和说明文字（`.hint`）保持原色不变。
  *
  * 但本卡片里其它行被锁时是**整行变灰**的（`.gated` 改 `color` + 控件 `opacity`）。

@@ -4,11 +4,26 @@
  * 这些函数在官方包里没有从 `@deepseek-ai/dsh-client-ui-chat/client` 导出，
  * 只能在此重实现。每个函数都标注了官方出处与上游 commit，便于升级时对照。
  *
- * 上游：@deepseek-ai/dsh-client-ui-chat@0.2.2-rc.1
- * commit：66491b05e3
+ * 上游：@deepseek-ai/dsh-client-ui-chat@0.3.0-rc.4
+ * commit：22a53e17f6
  */
 import type { RenderEntry } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { ProcessActivitySummary } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { ChatPresentationPolicy, ProcessActivitySummary } from '@deepseek-ai/dsh-client-ui-chat/client'
+
+/**
+ * 克隆自 `chat/step-process.ts`：判断 Turn 的步骤是否以操作组标题展示。
+ * @param grouping - 工作细节模式的分组策略。
+ * @param turnOpen - Turn 是否仍在运行。
+ * @param deferCollapse - 最近完成的 Turn 是否保持平铺直到下一次输入。
+ * @returns 使用操作组标题时为真。
+ */
+export function stepRunsGrouped(
+  grouping: ChatPresentationPolicy['stepGrouping'],
+  turnOpen: boolean,
+  deferCollapse: boolean,
+): boolean {
+  return grouping === 'collapsed' || (grouping === 'history' && !turnOpen && !deferCollapse)
+}
 
 /**
  * 克隆自 `chat/render-entry.ts`（16 行）。
@@ -66,6 +81,21 @@ export function processTitle(
   }
   const title = [first, ...labels.slice(1).map(continuation)].join(t('message.stepProcess.comma'))
   return summary.counts.length > 3 ? t('message.stepProcess.more', { title }) : title
+}
+
+/**
+ * 克隆自 `chat/step-process.ts`：没有工具运行时的运行中标题。
+ * @param summary - 该区间的排名活动与阶段证据。
+ * @param t - Chat 命名空间翻译函数。
+ * @returns 不带详情的运行中标题。
+ */
+export function thinkingTitle(
+  summary: ProcessActivitySummary,
+  t: (key: string, params?: Record<string, unknown>) => string,
+): string {
+  const first = summary.counts[0]
+  if (first === undefined || first.kind === 'context') return t('message.stepProcess.thinking')
+  return t('message.stepProcess.thinkingNext', { title: processTitle(summary, t) })
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client';
 /** 完整 props：槽位运行时 + locale 座位。 */
 export type SettingsCardProps = PropsRuntime<'plugins.bundle.config'> & PropsLocale<'autoExpand'>;
 /**

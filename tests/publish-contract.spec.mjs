@@ -18,9 +18,17 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { PROJECT_ROOT } from '../scripts/upstream-io.mjs'
+import { parse as parseYaml } from 'yaml'
 
 /** 两个发布工作流（相对项目根）。 */
 const WORKFLOWS = ['.github/workflows/validate.yml', '.github/workflows/publish.yml']
+
+test('validate 与 publish 工作流都是合法 YAML', () => {
+  for (const workflow of WORKFLOWS) {
+    const document = parseYaml(read(workflow))
+    assert.ok(document !== null && typeof document === 'object', `${workflow} 解析结果必须是对象`)
+  }
+})
 
 /**
  * 读一个项目内文件。

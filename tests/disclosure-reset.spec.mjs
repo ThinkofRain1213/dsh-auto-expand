@@ -525,8 +525,8 @@ test('rc.4：AutoNodeSeat 把 usePresentation 送入 hookContext 并透传 inspe
   let renderer
   TestRenderer.act(() => { renderer = TestRenderer.create(React.createElement(AutoNodeSeat, props)) })
   assert.equal(seen.slot, 'conversation.chat.node')
-  assert.equal(typeof seen.options.hookContext.usePresentation, 'function',
-    'rc.4 官方 node renderer 依赖 hookContext.usePresentation，缺失会在运行时抛错')
+  assert.equal(seen.options.hookContext.usePresentation, props.usePresentation,
+    'rc.4 官方 node renderer 依赖 hookContext.usePresentation，必须原样传递')
   assert.equal(seen.owner.inspectRequest, inspectRequest,
     'rc.4 Retry 行需要 inspectRequest 原样透传')
   assert.equal(seen.owner.stepRunsGrouped, true,

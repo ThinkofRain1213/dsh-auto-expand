@@ -83,6 +83,17 @@ export const PLATFORM_MODULES = [
   '@deepseek-ai/dsh-client-store',
 ]
 
+/** 生产构建必须交付的样式表（包内路径）；防止只保留一张表就宣称通过。 */
+const PRODUCTION_STYLESHEETS = [
+  'src/client/assistant/AutoAssistantMarkdown.module.css',
+  'src/client/assistant/AutoReasoningRow.module.css',
+  'src/client/flow/AutoGroupSeat.module.css',
+  'src/client/flow/accessibility.module.css',
+  'src/client/flow/chat-flow.module.css',
+  'src/client/flow/pending-bubbles.module.css',
+  'src/client/settings-card.module.css',
+]
+
 /**
  * 判断本文件是否作为入口被执行（`pnpm smoke` / `node scripts/smoke-client.mjs`）。
  *
@@ -663,6 +674,12 @@ export async function runSmoke(options = {}) {
     const sheets = Object.entries(stylesheets ?? {})
     check(sheets.length > 0, 'meta().stylesheets 为空，样式将不会由 renderer 安装')
     facts.stylesheetCount = sheets.length
+    if (options.source === undefined) {
+      const actual = sheets.map(([sheetPath]) => sheetPath).sort()
+      const expected = [...PRODUCTION_STYLESHEETS].sort()
+      check(JSON.stringify(actual) === JSON.stringify(expected),
+        `meta().stylesheets 键集合不符：实际 ${JSON.stringify(actual)}，应为 ${JSON.stringify(expected)}`)
+    }
     for (const [sheetPath, descriptor] of sheets) {
       check(sheetPath.startsWith('src/client/') && sheetPath.endsWith('.module.css'),
         `meta().stylesheets 键必须是包内样式路径，实际 "${sheetPath}"`)

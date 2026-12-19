@@ -40,7 +40,7 @@ DSH 0.3.0 线，仅支持 `>=0.3.0-rc.4 <0.3.1`；旧 DSH 0.2.2 线保留在插�
 
 ### 🧪 验证
 
-- 全量测试 706 项（705 通过、1 跳过、0 失败）；smoke 校验 `meta.stylesheets`、
+- 全量测试 709 项（708 通过、1 跳过、0 失败）；smoke 校验 `meta.stylesheets`、
   真实包裹、回退边界与传输失败对账；类型消费 53 个 `.d.ts`、TS2717 0；
   CSS 隔离用真实已构建同级插件对照通过；受控 drift 44/44 来源通过。
 - `pnpm verify`、`pnpm verify:release`、`pnpm pack:check` 通过；二次构建

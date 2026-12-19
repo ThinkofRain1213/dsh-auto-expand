@@ -327,5 +327,8 @@ test('rc.4 程序行：同一 ToolCallTree 内的多次 useDisclosure 都使用�
   assert.equal(first.expanded, true, '程序根调用应自动展开')
   assert.equal(second.expanded, true, '程序头行的额外 hook 也应自动展开')
   assert.equal(typeof second.toggle, 'function')
+  TestRenderer.act(() => { second.toggle() })
+  assert.equal(first.expanded, true, '切换程序头行不得影响外层根调用')
+  assert.equal(second.expanded, false, '程序头行应独立收起')
   TestRenderer.act(() => { renderer.unmount() })
 })

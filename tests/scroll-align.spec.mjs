@@ -19,6 +19,7 @@ import { test } from 'node:test'
 import React from 'react'
 import TestRenderer from 'react-test-renderer'
 import { shouldAlignBody } from '../src/client/flow/scroll-align.ts'
+import { stepRunsGrouped } from '../src/client/flow/flow-utils.ts'
 
 /** 构造一次渲染状态。 */
 function state(open, grouped, followsAuto) {
@@ -64,6 +65,17 @@ test('自动折叠（open 变假）→ 不定位', () => {
 
 test('从平铺自动折叠 → 不定位', () => {
   assert.equal(shouldAlignBody(state(true, false, true), state(false, false, true)), false)
+})
+
+test('rc.4 stepRunsGrouped：分组策略 × Turn 状态 × deferCollapse 真值表', () => {
+  assert.equal(stepRunsGrouped('collapsed', false, false), true)
+  assert.equal(stepRunsGrouped('collapsed', true, false), true)
+  assert.equal(stepRunsGrouped('history', false, false), true)
+  assert.equal(stepRunsGrouped('history', true, false), false)
+  assert.equal(stepRunsGrouped('history', false, true), false)
+  assert.equal(stepRunsGrouped('history', true, true), false)
+  assert.equal(stepRunsGrouped('none', false, false), false)
+  assert.equal(stepRunsGrouped('none', true, true), false)
 })
 
 // ── 消费方接线：真实 `AutoGroupSeat` ───────────────────────────────────

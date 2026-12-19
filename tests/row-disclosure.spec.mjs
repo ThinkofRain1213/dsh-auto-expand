@@ -59,13 +59,14 @@ test('真实组聚合：新增类别只在同类内比较，不被 assistant-ste
     ['tool', { kind: 'tool-call', anchorSeq: 30 }],
     ['command-1', { kind: 'command', anchorSeq: 40 }],
     ['command-2', { kind: 'command', anchorSeq: 50 }],
+    ['manual-compaction', { kind: 'manual-compaction', anchorSeq: 55 }],
     ['compaction', { kind: 'compaction', anchorSeq: 45 }],
   ])
   const members = [...nodes.keys()].map(key => ({ key }))
   const nodeOf = key => nodes.get(key)
 
   assert.equal(latestContextAnchorOf(members, nodeOf), 8, 'context/prompt 只在 context/system-prompt 内比较')
-  assert.equal(latestCommandAnchorOf(members, nodeOf), 50, 'command/compaction 只在命令结果类内比较')
+  assert.equal(latestCommandAnchorOf(members, nodeOf), 55, 'command/manual-compaction/compaction 只在命令结果类内比较')
 
   const latestContext = latestContextAnchorOf(members, nodeOf)
   assert.equal(groupRowAutoOpen(groupInput({
@@ -81,7 +82,10 @@ test('真实组聚合：新增类别只在同类内比较，不被 assistant-ste
   })), false, '较早命令被后续命令取代')
   assert.equal(groupRowAutoOpen(groupInput({
     timing: 'next-call', anchorSeq: 50, latestCategoryAnchorSeq: latestCommand,
-  })), true, '最新命令展开')
+  })), false, '较早命令被 manual-compaction 取代')
+  assert.equal(groupRowAutoOpen(groupInput({
+    timing: 'next-call', anchorSeq: 55, latestCategoryAnchorSeq: latestCommand,
+  })), true, '最新 manual-compaction 展开')
 })
 
 test('nodeRowCoordinates 从 ChatNode 的 location/anchorSeq 取坐标', () => {

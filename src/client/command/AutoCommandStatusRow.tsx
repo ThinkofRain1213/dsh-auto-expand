@@ -7,7 +7,8 @@
  *   - 官方 `useState(false)` → `useAutoGroupRowDisclosure({ category: 'command',
  *     done: state !== 'running' })`。行坐标由外层 `AutoCommandNodeView` /
  *     压缩节点 wrapper 的 `RowCoordinatesContext.Provider` 提供；自动展开继续走
- *     四时机、手动 override、Turn reset 与手动行登记核心。没有 Provider 时
+ *     autoOpenFor 判据（设置卡对命令结果只提供三档，无「本条完成时」）、手动
+ *     override、Turn reset 与手动行登记核心。没有 Provider 时
  *     `GroupOpenContext` 的默认 `auto` 为假，保持官方恒折叠行为。
  *
  * 保留不动：`open = expanded && body !== null`、`expandable = body !== null`、

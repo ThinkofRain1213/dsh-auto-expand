@@ -32,6 +32,9 @@
   `conversation.chat.commandview` 等子槽的 `slots/changed` 重试与销毁恢复。
 - 上游克隆清单扩充为 64 个本地文件 / 80 条来源 / 68 个去重上游文件；登记 12 个上游包，其中 11 个有克隆来源；
   `spec/upstream.json` 已重建，`check-drift` 80/80 来源通过。
+- 顶层克隆按 CI 方式：`pnpm verify:full` 通过（768/768 测试、smoke、156 个 CSS 类对
+  3 个真实同级插件无交集、79 个声明、TS2717 0、80/80 来源无漂移）；
+  `pnpm verify:release` 与 `pnpm pack:check` 通过；真实浏览器 UI 尚未人工验收。
 
 ## [0.4.0] — 2026-12-19
 

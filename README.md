@@ -404,7 +404,7 @@ DSH 默认把工作过程折叠成三层：
 - `conversation.chat.node` 的 `tool-call` → `AutoToolCallTree`（**包裹**官方 `ToolCallTree`，
   只覆盖它从 props 接收的 `useDisclosure`；官方 toolview 分派与 `GenericToolCard`
   fallback 原样保留，**不克隆 `ui-tool` 的任何代码**）
-- 行级披露补齐（0.5.0）：
+- 行级披露补齐（0.4.0）：
   - `conversation.chat.node` 的 `context` / `system-prompt` / `turn-trigger` / `model-retry` /
     `command` / `manual-compaction` / `compaction` → 受控克隆或包装官方行，保留原有展示、
     阶段门控、Inspect 与侧栏导航；

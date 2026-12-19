@@ -23,7 +23,7 @@
  * 与 fallback 全部保留，**无需克隆任何 `ui-tool` 代码**。
  *
  * 当前已用 `useAutoToolDisclosure` 覆盖 `useDisclosure`（并透传
- * `inspectCall`），0.5.0 起还通过 `extra` 目标包裹 11 个新增行/工具视图。
+ * `inspectCall`），0.4.0 起还通过 `extra` 目标包裹 11 个新增行/工具视图。
  * 历史 Step 0 验证见 `spec/P7-PLAN.md`；常规工具视图仍不克隆 `ui-tool`。
  */
 import type { ComponentType } from 'react'

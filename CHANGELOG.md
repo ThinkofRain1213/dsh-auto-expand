@@ -4,7 +4,7 @@
 （兼容范围只由 `package.json` 的 `engines.dsh` 表达）。历史版本号与 DSH 版本
 形式上相似只是巧合，二者没有对齐关系。详见 README 的「版本策略」。
 
-## [0.5.0] — 2026-12-19
+## [0.4.0] — 2026-12-20
 
 ### ✨ 自动展开覆盖补齐
 
@@ -36,13 +36,13 @@
   3 个真实同级插件无交集、79 个声明、TS2717 0、80/80 来源无漂移）；
   `pnpm verify:release` 与 `pnpm pack:check` 通过；真实浏览器 UI 尚未人工验收。
 
-## [0.4.0] — 2026-12-19
+### DSH 0.3.0-rc.4 兼容升级
 
 跟进 DSH `0.3.0-rc.4`（tag `dsh-v0.3.0-rc.4`，commit `22a53e17f6`）。本次切换到
 DSH 0.3.0 线，仅支持 `>=0.3.0-rc.4 <0.3.1`；旧 DSH 0.2.2 线保留在插件
 `0.3.2`，不提供跨线双兼容。
 
-### 🔧 上游与运行时
+#### 🔧 上游与运行时
 
 - 8 个漂移登记包与 11 个 dsh devDependencies 统一到 `0.3.0-rc.4`；
   `cordis` → `4.2.1`，`schemastery` → `3.20.1`，`react`/`react-dom` →
@@ -52,10 +52,11 @@ DSH 0.3.0 线，仅支持 `>=0.3.0-rc.4 <0.3.1`；旧 DSH 0.2.2 线保留在插�
   源码、类型增强与 Node 测试改用 `<包名>/client` 入口，并同步构建平台清单、
   打包 smoke 显式导出桩与 `check-pack` 门禁。
 - 移除平台清单中已不存在的 `@deepseek-ai/dsh-client-runtime/client` 死条目。
-- 上游清单的 `ui-slots` / `ui-primitives` 源码根更新到 `src/client`，
-  记录重建为 33 个本地文件 / 44 条来源 / 8 个包，commit `22a53e17f6`。
+- 上游清单的 `ui-slots` / `ui-primitives` 源码根更新到 `src/client`；
+  升级时记录重建为 33 个本地文件 / 44 条来源 / 8 个包，随后行级覆盖补齐扩充到
+  最终的 64 个本地文件 / 80 条来源 / 68 个去重上游文件 / 12 个登记包，commit `22a53e17f6`。
 
-### 🔧 行为与兼容
+#### 🔧 行为与兼容
 
 - 跟进 rc.4 Chat 节点契约：`ChatNodeHookContext` 补 `usePresentation`，
   `ChatNodeOwnerProps` 透传 `inspectRequest` 与 `stepRunsGrouped`，删除
@@ -70,7 +71,7 @@ DSH 0.3.0 线，仅支持 `>=0.3.0-rc.4 <0.3.1`；旧 DSH 0.2.2 线保留在插�
   `meta: () => ({ stylesheets })`，CSS 不再由 factory 创建 `<style>`；构建产物
   断言、smoke 与 CSS 隔离门禁都按新协议校验。
 
-### 🧪 验证
+#### 🧪 DSH 升级阶段验证（最终结果见上方验证节）
 
 - 全量测试 709 项全部通过（顶层克隆按 CI 方式运行）；smoke 校验 `meta.stylesheets`、
   真实包裹、回退边界与传输失败对账；类型消费 53 个 `.d.ts`、TS2717 0；

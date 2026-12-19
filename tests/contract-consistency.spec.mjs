@@ -341,7 +341,7 @@ test('收起时机的默认值两端一致', () => {
   assert.equal(hostTool, 'next-call', '工具默认应为「下一条操作出现时」')
 })
 
-test('两个时机下拉共用同一份选项（思考与工具对称）', () => {
+test('时机下拉选项：思考/工具共用四项，新增命令/上下文共用不含 self 的三项', () => {
   // 设置卡片里两个**时机** SelectRow 的 options 必须是同一个 timingOptions。
   // 若某一方偷偷用自己的窄列表，用户就会看到两个不一样的下拉。
   const source = read('src/client/settings-card.tsx')
@@ -356,8 +356,11 @@ test('两个时机下拉共用同一份选项（思考与工具对称）', () =>
   assert.deepEqual(usages, [
     'groupTimingOptions', 'groupConditionOptions', 'manualRowPolicyOptions',
     'timingOptions', 'timingOptions', 'scopeOptions',
-    'timingOptions', 'timingOptions', 'heightModeOptions',
-  ], '组级三维用共享枚举生成的三个列表；思考/工具/命令/上下文四个行级时机共用 timingOptions；隐藏范围用 scopeOptions；高度范围用 heightModeOptions')
+    'rowTimingOptions', 'rowTimingOptions', 'heightModeOptions',
+  ], '组级三维用各自列表；思考/工具共用四档 timingOptions；新增命令/上下文共用不含 self 的 rowTimingOptions；隐藏范围用 scopeOptions；高度范围用 heightModeOptions')
+  // 新两组的时机选项必须排除 self，否则用户会看到一个永远无可见窗口的选项。
+  assert.match(source, /const rowTimingOptions = COLLAPSE_TIMINGS[\s\S]*?\.filter\(id => id !== 'self'\)/,
+    '新增两组时机必须过滤掉 self')
 })
 
 // ── 操作组三维收起（group + always + collapse）──────────────────────────

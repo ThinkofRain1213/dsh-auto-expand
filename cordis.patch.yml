@@ -1,8 +1,8 @@
 # dsh-auto-expand — DSH 可安装 bundle patch
 #
-# 本插件只做一件事：在浏览器端原地包裹两个已注册的渲染组件
-# （conversation.chat.flow 与 conversation.chat.node 的 assistant-step），
-# 因此不需要禁用或覆盖任何官方行，只需挂载自己。
+# 本插件只做一件事：在浏览器端原地包裹/替换已注册的渲染入口
+# （flow、assistant-step、tool-call，以及 0.5.0 新增的行级披露与三个工具视图），
+# 因此不需要禁用任何官方行，只需挂载自己。
 #
 # 顺序无关：patch 按 id 应用。
 

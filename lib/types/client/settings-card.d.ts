@@ -2,7 +2,7 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 /** 完整 props：槽位运行时 + locale 座位。 */
 export type SettingsCardProps = PropsRuntime<'plugins.bundle.config'> & PropsLocale<'autoExpand'>;
 /**
- * 渲染四个分组、十二个设置项。
+ * 渲染七个分组、十七个设置项。
  *
  * 没有卡片级标题：插件详情页顶部已经写着插件名和描述。
  *

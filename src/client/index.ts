@@ -22,9 +22,9 @@
  * P7 改用**包裹**：官方 `ToolCallTree` 原样渲染在包裹层内部，toolview 分派
  * 与 fallback 全部保留，**无需克隆任何 `ui-tool` 代码**。
  *
- * **当前处于 Step 0**：包裹层只做恒等透传，**不改变任何行为**。目的见
- * `spec/P7-PLAN.md` §4.1——先在真机证明包裹零副作用，通过后才在 Step 2
- * 替换 `useDisclosure`。
+ * 当前已用 `useAutoToolDisclosure` 覆盖 `useDisclosure`（并透传
+ * `inspectCall`），0.5.0 起还通过 `extra` 目标包裹 11 个新增行/工具视图。
+ * 历史 Step 0 验证见 `spec/P7-PLAN.md`；常规工具视图仍不克隆 `ui-tool`。
  */
 import type { ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'

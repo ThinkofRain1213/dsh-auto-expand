@@ -44,7 +44,9 @@ import type { ChatStoreState, ProcessActivity, RunningProcessActivity } from '@d
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
 import { turnProcessOpen } from '../contract/chat-contract.ts'
 import { useAutoDisclosure } from '../auto-disclosure.ts'
-import { latestStartedAnchorOf, latestStepOf } from '../collapse-timing.ts'
+import {
+  latestCommandAnchorOf, latestContextAnchorOf, latestStartedAnchorOf, latestStepOf,
+} from '../collapse-timing.ts'
 import { useAutoExpandSettings } from '../settings.ts'
 import { groupHeight, type GroupHeightStyle } from '../group-height.ts'
 import { GroupOpenContext, type GroupOpenState } from '../group-open-context.ts'
@@ -279,16 +281,22 @@ export const AutoGroupSeat = memo(function AutoGroupSeat({ groupKey, useChatGrou
     latestStepOf(members ?? [], key => snapshot.nodes.get(key)))
   const latestStartedAnchorSeq = props.useChat((snapshot) =>
     latestStartedAnchorOf(members ?? [], key => snapshot.nodes.get(key)))
+  const latestContextAnchorSeq = props.useChat((snapshot) =>
+    latestContextAnchorOf(members ?? [], key => snapshot.nodes.get(key)))
+  const latestCommandAnchorSeq = props.useChat((snapshot) =>
+    latestCommandAnchorOf(members ?? [], key => snapshot.nodes.get(key)))
   const groupOpenState = useMemo<GroupOpenState>(
     () => ({
       open,
       auto: autoOpen,
       latestStep,
       latestStartedAnchorSeq,
+      latestContextAnchorSeq,
+      latestCommandAnchorSeq,
       rowResetVersion: controller.rowResetVersion,
       registerRow: controller.registry.registerRow,
     }),
-    [open, autoOpen, latestStep, latestStartedAnchorSeq,
+    [open, autoOpen, latestStep, latestStartedAnchorSeq, latestContextAnchorSeq, latestCommandAnchorSeq,
       controller.rowResetVersion, controller.registry.registerRow],
   )
   const bottom = props.useChatNodeBottom(firstKey)

@@ -39,7 +39,8 @@ export interface GroupRowAutoOpenInput {
   readonly step: number | undefined
   readonly anchorSeq: number | undefined
   readonly latestStep: number | undefined
-  readonly latestStartedAnchorSeq: number | undefined
+  /** 本行所属类别（command 或 context）的最新 anchorSeq；同类行之间互相取代。 */
+  readonly latestCategoryAnchorSeq: number | undefined
   /** 操作组 body 是否展开。 */
   readonly groupOpen: boolean
   /** 操作组是否处于当前轮的自动展开窗口。 */
@@ -56,12 +57,17 @@ export interface GroupRowAutoOpenInput {
  */
 export function groupRowAutoOpen(input: GroupRowAutoOpenInput): boolean {
   const enabled = input.enabled && input.groupOpen && input.groupAuto
+  const latestNode = input.anchorSeq === undefined || input.latestCategoryAnchorSeq === undefined
+    || isLatestAnchor(input.anchorSeq, input.latestCategoryAnchorSeq)
   return autoOpenFor({
     timing: input.timing,
     done: input.done,
-    isLatestBatch: isLatestStep(input.step, input.latestStep),
-    isLatestNode: input.anchorSeq === undefined
-      || isLatestAnchor(input.anchorSeq, input.latestStartedAnchorSeq),
+    // 新增行可能位于 turn/unresolved location（拿不到 step）：此时不能把
+    // undefined 交给 isLatestStep 的 fail-open 让它永不收起，退回本类最新行判据。
+    isLatestBatch: input.step !== undefined
+      ? isLatestStep(input.step, input.latestStep)
+      : latestNode,
+    isLatestNode: latestNode,
     enabled,
   })
 }

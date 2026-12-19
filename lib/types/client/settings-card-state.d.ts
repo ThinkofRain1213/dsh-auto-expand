@@ -1,8 +1,9 @@
 /**
- * 设置卡片十二行的状态推导：四个开关 + 七个下拉 + 一个数字输入。
+ * 设置卡片十七行的状态推导：七个开关 + 九个下拉 + 一个数字输入。
  *
  * 具体为：操作组（1 开关 + 组级收起三维 3 下拉）、思考（1 开关 + 1 下拉）、
- * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、高度（1 数字 + 1 开关 + 1 范围下拉）。
+ * 工具（1 开关 + 时机 + 隐藏范围 2 下拉）、命令结果（1 开关 + 1 下拉）、
+ * 上下文与提示（1 开关 + 1 下拉）、当前轮提示（1 开关）、高度（1 数字 + 1 开关 + 1 范围下拉）。
  *
  * 单独成模块的理由与 `settings-write.ts` / `scroll-align.ts` 相同：这是有分支的
  * 判定逻辑，必须能被直接断言。设置卡片的 DOM 渲染需要 React 与 slot 运行时，
@@ -118,7 +119,7 @@ export interface GatedSwitchRowState {
     readonly checked: boolean;
     readonly locked: boolean;
 }
-/** 整张卡片的十二行状态。 */
+/** 整张卡片的十七行状态。 */
 export interface SettingsCardState {
     readonly workGroup: SwitchRowState;
     /**
@@ -195,12 +196,12 @@ export interface SettingsCardState {
     readonly heightValueLockReason: 'none' | 'mode-off' | 'mode-auto-expand';
 }
 /**
- * 推导十二行的渲染状态。
+ * 推导十七行的渲染状态。
  *
  * 七条规则：
  *
  *  1. **操作组开关永不被锁**。它是这组设置里唯一能独立决策的一层；
- *  2. **操作组关闭 → 思考/工具开关被锁**。它们确实不会生效；
+ *  2. **操作组关闭 → 思考/工具/命令结果/上下文与提示开关被锁**。它们确实不会生效；
  *  3. **开关关闭 → 该层的时机行被锁**，且锁定原因记为 `own`；操作组关闭时
  *     记为 `workGroup`（优先），这样描述里点名的是最近的那一层的控制者；
  *  4. **组级三维逐级门控**：总开关关闭 → 三行全锁（`workGroup`）；时机为
@@ -215,6 +216,6 @@ export interface SettingsCardState {
  *     根本不带值（渲染层直接读设置），所以锁定无从抹掉用户的选择。
  *
  * @param values - 当前设置（开关 + 组级收起前两维 + 高度应用范围）。
- * @returns 十二行各自的渲染状态。
+ * @returns 十七行各自的渲染状态。
  */
 export declare function deriveSettingsCardState(values: SettingsCardValues): SettingsCardState;

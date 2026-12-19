@@ -52,6 +52,11 @@ export function useAutoGroupRowDisclosure({ category, node, done }: AutoGroupRow
   const coordinates = node === undefined ? (contextCoordinates ?? nodeRowCoordinates(undefined)) : nodeRowCoordinates(node)
   const enabled = category === 'command' ? settings.commandAutoExpand : settings.contextAutoExpand
   const timing = category === 'command' ? settings.commandCollapseTiming : settings.contextCollapseTiming
+  // 旧测试/旧 Provider 可能只注入 latestStartedAnchorSeq（兼容回退）；真实
+  // AutoGroupSeat 始终提供类别坐标，且本类行存在时坐标必不为 undefined。
+  const latestCategoryAnchorSeq = category === 'command'
+    ? (group.latestCommandAnchorSeq ?? group.latestStartedAnchorSeq)
+    : (group.latestContextAnchorSeq ?? group.latestStartedAnchorSeq)
   const autoOpen = groupRowAutoOpen({
     enabled,
     timing,
@@ -59,7 +64,7 @@ export function useAutoGroupRowDisclosure({ category, node, done }: AutoGroupRow
     step: coordinates.step,
     anchorSeq: coordinates.anchorSeq,
     latestStep: group.latestStep,
-    latestStartedAnchorSeq: group.latestStartedAnchorSeq,
+    latestCategoryAnchorSeq,
     groupOpen: group.open,
     groupAuto: group.auto,
   })

@@ -49,6 +49,15 @@ export interface GroupOpenState {
    * 「已开始」= 思考节点（恒已开始）或走出 `preparing` 的工具节点。
    */
   readonly latestStartedAnchorSeq: number | undefined
+  /**
+   * 本组最新一条上下文/系统提示类行（context / system-prompt）的 `anchorSeq`。
+   *
+   * 新增类别不与 assistant-step/tool-call 的已开始坐标混比：context/prompt 的
+   * anchor 来自输入/请求事件，通常早于后续 assistant-step 的首可见 seq。
+   */
+  readonly latestContextAnchorSeq: number | undefined
+  /** 本组最新一条命令结果类行（command / manual-compaction / compaction）的 `anchorSeq`。 */
+  readonly latestCommandAnchorSeq: number | undefined
   /** 行手动 override 的 reset 代次；仅变化时清除一次。 */
   readonly rowResetVersion: number
   /** 当前组的行登记接口；没有 Provider 或登记源时缺省。 */
@@ -61,5 +70,7 @@ export const GroupOpenContext = createContext<GroupOpenState>({
   auto: false,
   latestStep: undefined,
   latestStartedAnchorSeq: undefined,
+  latestContextAnchorSeq: undefined,
+  latestCommandAnchorSeq: undefined,
   rowResetVersion: 0,
 })
